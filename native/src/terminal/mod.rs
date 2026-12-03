@@ -347,6 +347,7 @@ impl Terminal {
     }
 
     /// Draw at `size` px instead of the setting's size; None goes back to it.
+    #[allow(dead_code)]
     pub fn set_font(&mut self, size: Option<f32>, cx: &mut Context<Self>) {
         if self.font != size {
             self.font = size;

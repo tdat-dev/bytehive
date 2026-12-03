@@ -17,7 +17,6 @@ const SHOW_MS: u64 = 7_000;
 pub(super) enum Tip {
     Welcome,
     Menu,
-    Split,
     Review,
 }
 
@@ -26,7 +25,6 @@ impl Tip {
         match self {
             Tip::Welcome => "welcome",
             Tip::Menu => "menu",
-            Tip::Split => "split",
             Tip::Review => "review",
         }
     }
@@ -34,9 +32,8 @@ impl Tip {
     /// TIPS in tips.ts, markup and all.
     fn text(self) -> &'static str {
         match self {
-            Tip::Welcome => "Press <kbd>?</kbd> to see everything ByteHive can do · <kbd>Ctrl</kbd> <kbd>K</kbd> jumps anywhere",
-            Tip::Menu => "<b>Right-click</b> an agent in the list to rename it, add it to the Grid, stop or remove it",
-            Tip::Split => "Several agents? <b>Grid</b> (<kbd>Alt</kbd> <kbd>S</kbd>) shows them side by side, each answering on its own card",
+            Tip::Welcome => "Press <kbd>Ctrl</kbd> <kbd>K</kbd> to jump anywhere or run a command",
+            Tip::Menu => "<b>Right-click</b> an agent in the list to stop, resume or remove it",
             Tip::Review => "<kbd>Alt</kbd> <kbd>R</kbd> shows what it changed, to merge or send back",
         }
     }
@@ -131,13 +128,8 @@ impl Inbox {
             self.show_tip(Tip::Welcome, "", now, cx);
         }
         let n = self.fleet.seats.len();
-        if !self.grid.on {
-            if n >= 1 && !self.tip_seen(Tip::Menu) && self.show_tip(Tip::Menu, "", now, cx) {
-                return;
-            }
-            if n >= 2 && !self.tip_seen(Tip::Split) {
-                self.show_tip(Tip::Split, "", now, cx);
-            }
+        if n >= 1 && !self.tip_seen(Tip::Menu) && self.show_tip(Tip::Menu, "", now, cx) {
+            return;
         }
         for &(index, before, after) in moved {
             if after == State::Review && before == State::Working && !self.tip_seen(Tip::Review) {
@@ -147,9 +139,9 @@ impl Inbox {
         }
     }
 
-    /// Home or the Company page is up, not the agent list a tip points at.
+    /// Team Workspace is up, not the standalone agent list a tip points at.
     fn away_from_agents(&self) -> bool {
-        self.home || self.company.open
+        self.company.open
     }
 
     /// Settings > Show tips again.

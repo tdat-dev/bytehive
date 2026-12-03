@@ -169,7 +169,7 @@ impl Inbox {
     pub(super) fn close_changes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let id = self.changes.take().map(|c| c.id);
         if let Some(index) = id.and_then(|id| self.fleet.seats.iter().position(|s| s.spec.id == id)) {
-            if !self.home && self.settings.is_none() && self.sessions.is_none() {
+            if !self.company.open && self.settings.is_none() && self.sessions.is_none() {
                 self.fleet.focus(index, window, cx);
             }
         }

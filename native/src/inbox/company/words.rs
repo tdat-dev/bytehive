@@ -29,9 +29,7 @@ pub(super) const KEEP_JOB: &str = "Keep mission";
 pub(super) const COMPANY: &str = "Team";
 pub(super) const NOBODY_HERE: &str = "No specialists hired on this project yet.";
 pub(super) const SOMETHING_WRONG: &str = "Something went wrong.";
-pub(super) const INBOX_TIP: &str = "Solo terminals (Ctrl+Shift+O)";
 pub(super) const BACK_TIP: &str = "Back to Team Workspace (Ctrl+Shift+O)";
-pub(super) const INBOX: &str = "Terminals";
 pub(super) const LOCKED: &str = "ByteHive Team is running in another window.";
 /// Examples for an empty box: real multi-specialist missions for the CEO.
 pub(super) const EXAMPLES: [&str; 3] = [

@@ -103,7 +103,6 @@ impl Inbox {
         self.palette = None;
         self.menu = None;
         self.popup = None;
-        self.board = None;
         crate::keys::set_active(false);
         self.company.open = true;
         self.company.desk = None;
@@ -122,13 +121,13 @@ impl Inbox {
     }
 
     pub(in crate::inbox) fn close_company(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.fleet.seats.is_empty() {
+            return;
+        }
         self.company.open = false;
         self.company.menu = None;
         self.company.confirm = None;
-        self.home = self.fleet.seats.is_empty();
-        if !self.home
-            && let Some(index) = self.fleet.focused
-        {
+        if let Some(index) = self.fleet.focused {
             self.fleet.focus(index, window, cx);
         }
         cx.notify();
@@ -238,7 +237,6 @@ impl Inbox {
         }
         self.company.open = false;
         self.company.desk = None;
-        self.home = false;
         self.fleet.focus(index, window, cx);
         cx.notify();
     }
@@ -432,7 +430,6 @@ impl Inbox {
         }
         self.company.open = false;
         self.company.desk = Some(id);
-        self.home = false;
         self.fleet.focus(index, window, cx);
         if changes {
             self.open_changes(index, window, cx);

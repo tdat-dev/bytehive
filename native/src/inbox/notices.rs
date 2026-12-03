@@ -65,7 +65,7 @@ impl Inbox {
             self.notices.burst.clear();
             return;
         }
-        let on_screen = if self.home { None } else { self.fleet.focused_seat().map(|s| s.spec.id.clone()) };
+        let on_screen = if self.company.open { None } else { self.fleet.focused_seat().map(|s| s.spec.id.clone()) };
         let worth: Vec<_> = ended.into_iter().filter(|f| !(front && on_screen.as_ref() == Some(&f.id))).collect();
         self.notices.burst.add(worth, now);
         if let Some(n) = self.notices.burst.take(now).and_then(|due| finish_note(&due)) {
@@ -77,7 +77,7 @@ impl Inbox {
     pub(super) fn open_noticed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(id) = self.notices.open.take() else { return };
         let Some(index) = self.fleet.seats.iter().position(|s| s.spec.id == id) else { return };
-        self.home = false;
+        self.company.open = false;
         self.open_agent(index, window, cx);
     }
 }

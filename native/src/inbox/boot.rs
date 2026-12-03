@@ -52,8 +52,6 @@ impl Inbox {
         let mut company = company::CompanyUi::default();
         company.open = true;
         let mut inbox = Self {
-            home: false,
-            compose: None,
             popup: None,
             settings: None,
             sessions: None,
@@ -67,14 +65,11 @@ impl Inbox {
             usage_view: None,
             schedules: None,
             scheduler: None,
-            board: None,
-            conductor: Default::default(),
             company,
             limits: limits::LimitGuard::default(),
             updates: updates::Updates::default(),
             notices: notices::Notices::default(),
             moves: moves::Moves::default(),
-            grid: grid::Grid::default(),
             tips: tips::Tips::default(),
             browser: browser::BrowserWatch::default(),
             remote: remote::Remote::new(),

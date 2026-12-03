@@ -18,20 +18,14 @@ impl Inbox {
             self.open_sheet(window, cx);
         } else if m.control && m.shift && !m.alt && k.key == "e" {
             self.toggle_files(window, cx);
-        } else if m.control && m.shift && !m.alt && k.key == "k" {
-            if self.board.is_some() { self.close_board(window, cx) } else { self.open_board(window, cx) }
         } else if m.control && m.shift && !m.alt && k.key == "o" {
             self.toggle_company(window, cx);
         } else if k.key == "escape" && self.company.open && self.company_escape(cx) {
-            // The Company's confirm or menu went away.
+            // The Team Workspace confirm or menu went away.
         } else if m.control && !m.alt && !m.shift && k.key == "," {
             self.open_settings(window, cx);
         } else if m.alt && !m.control && !m.shift && k.key == "o" {
             self.open_sessions(window, cx);
-        } else if m.alt && !m.control && !m.shift && k.key == "s" && !self.dialog_up() {
-            self.set_grid(!self.grid.on, window, cx);
-        } else if m.alt && !m.control && !m.shift && k.key == "p" && !self.dialog_up() {
-            self.pin_current(window, cx);
         } else if k.key == "escape" && self.dialog_open() {
             self.dialog_escape(window, cx);
         } else if k.key == "escape" && self.settings.is_some() {
@@ -41,8 +35,6 @@ impl Inbox {
             cx.notify();
         } else if k.key == "escape" && self.sessions.is_some() {
             self.close_sessions(window, cx);
-        } else if k.key == "escape" && self.board.is_some() {
-            self.board_escape(window, cx);
         } else if k.key == "escape" && self.changes.as_ref().is_some_and(|c| c.discarding) {
             if let Some(c) = &mut self.changes {
                 c.discarding = false;

@@ -31,15 +31,3 @@ pub(super) fn logo() -> Arc<Image> {
     static LOGO: OnceLock<Arc<Image>> = OnceLock::new();
     cached(&LOGO, || Image::from_bytes(ImageFormat::Svg, logo_svg().into_bytes()))
 }
-
-/// .logo-glow::before: a 150px amber circle at opacity .19.
-pub(super) fn glow() -> Arc<Image> {
-    static GLOW: OnceLock<Arc<Image>> = OnceLock::new();
-    cached(&GLOW, || Image::from_bytes(ImageFormat::Png, include_bytes!("../../assets/logo_glow.png").to_vec()))
-}
-
-/// .home: radial-gradient(900px 420px at 50% -8%, warm .09, transparent 62%).
-pub(super) fn home_haze() -> Arc<Image> {
-    static HAZE: OnceLock<Arc<Image>> = OnceLock::new();
-    cached(&HAZE, || Image::from_bytes(ImageFormat::Png, include_bytes!("../../assets/home_haze.png").to_vec()))
-}

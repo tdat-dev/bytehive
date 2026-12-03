@@ -50,7 +50,7 @@ impl Inbox {
 
     pub(super) fn close_usage(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.usage_view = None;
-        if !self.home {
+        if !self.company.open {
             if let Some(index) = self.fleet.focused {
                 self.fleet.focus(index, window, cx);
             }

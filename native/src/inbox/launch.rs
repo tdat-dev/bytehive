@@ -63,7 +63,7 @@ impl Inbox {
             cx.notify();
             return Ok(());
         }
-        self.home = false;
+        self.company.open = false;
         if let Some(index) = first {
             self.fleet.focus(index, window, cx);
         }
@@ -113,7 +113,7 @@ impl Inbox {
                 }
                 // The one on the stage takes the keyboard now that it has a
                 // terminal, unless something is open over it.
-                let overlay = this.home || this.sheet.is_some() || this.settings.is_some() || this.sessions.is_some() || this.palette.is_some();
+                let overlay = this.company.open || this.sheet.is_some() || this.settings.is_some() || this.sessions.is_some() || this.palette.is_some();
                 if let Some(index) = this.fleet.focused.filter(|i| started.contains(i) && !overlay) {
                     this.fleet.focus(index, window, cx);
                 }

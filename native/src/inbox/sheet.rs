@@ -3,16 +3,28 @@
 use super::*;
 use gpui_kit::component::Sizable as _;
 
+fn last_choice(prefs: &Prefs, missing: &HashSet<&'static str>) -> Choice {
+    let last = if prefs.default_cli == "last" { prefs.last_cli.clone().unwrap_or_else(|| "claude".to_string()) } else { prefs.default_cli.clone() };
+    if last.starts_with("custom:") {
+        return Choice::Custom;
+    }
+    PRESETS
+        .iter()
+        .find(|p| p.id == last && !missing.contains(p.id))
+        .or_else(|| PRESETS.iter().find(|p| !missing.contains(p.id)))
+        .map(|p| Choice::Preset(p.id))
+        .unwrap_or(Choice::Custom)
+}
+
 impl Inbox {
     pub(super) fn open_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // No project yet: Home is where one is opened, as today's app says.
         let Some(dir) = self.project_dir() else {
-            self.open_home(window, cx);
+            self.open_company(window, cx);
             return;
         };
         let missing: HashSet<&'static str> = PRESETS.iter().filter(|p| !presets::installed(p.program)).map(|p| p.id).collect();
         // The CLI it starts on is the last one used, if still installed.
-        let choice = compose::last_choice(&self.prefs, &missing);
+        let choice = last_choice(&self.prefs, &missing);
         let task = cx.new(|cx| TextareaState::new(window, cx).placeholder("Fix the flaky upload test and add a regression test. Leave empty to give it a job later.").auto_grow(4, 10));
         let custom_value = self.prefs.last_custom.clone();
         let custom = cx.new(|cx| InputState::new(window, cx).placeholder("Command, e.g. ollama run llama3.1").default_value(custom_value));

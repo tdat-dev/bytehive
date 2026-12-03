@@ -41,7 +41,7 @@ fn window_shown() -> bool {
 impl Inbox {
     /// The name of the agent on stage, whose browser the live view shows.
     fn stage_name(&self) -> Option<String> {
-        if self.home {
+        if self.company.open {
             return None;
         }
         self.fleet.focused.and_then(|i| self.fleet.seats.get(i)).map(|s| s.spec.name.clone())

@@ -91,11 +91,9 @@ impl Inbox {
 
     pub(super) fn close_sessions(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.sessions = None;
-        if self.home {
-            if let Some(c) = &self.compose {
-                c.job.update(cx, |input, cx| input.focus(window, cx));
-            }
-        } else if let Some(index) = self.fleet.focused {
+        if !self.company.open
+            && let Some(index) = self.fleet.focused
+        {
             self.fleet.focus(index, window, cx);
         }
         cx.notify();

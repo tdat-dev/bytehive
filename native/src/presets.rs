@@ -55,6 +55,7 @@ pub fn same_folder(a: &str, b: &str) -> bool {
 }
 
 /// A path as people say it: the home folder reads as ~ (shortPath).
+#[allow(dead_code)]
 pub fn short_path(dir: &str) -> String {
     match std::env::var("USERPROFILE") {
         Ok(home) if dir.len() >= home.len() && same_folder(&dir[..home.len()], &home) => format!("~{}", &dir[home.len()..]),

@@ -14,8 +14,6 @@ mod menu;
 mod sheet;
 mod palette;
 mod launch;
-mod home;
-mod compose;
 mod dropdown;
 mod logo;
 mod settings;
@@ -35,15 +33,11 @@ mod moves;
 mod dialog;
 mod usage_view;
 mod schedules;
-mod board;
 mod browser;
 mod remote;
-mod grid;
 mod tips;
 mod company;
 mod boot;
-#[cfg(test)]
-mod tests;
 
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
@@ -65,8 +59,6 @@ use crate::{plan, usage};
 // Named, not globbed: white() would clash with gpui_kit's own.
 use style::{color, float, hairline, haze, icon, mono, ring, tile, tint, tip, white};
 use words::*;
-use chrome::window_buttons;
-use compose::Compose;
 use dropdown::Popup;
 use launch::Launch;
 use settings::Settings;
@@ -145,11 +137,7 @@ struct View {
 
 pub struct Inbox {
     fleet: Fleet,
-    /// Home, the start screen, instead of the agents.
-    home: bool,
-    /// Home's composer, made the first time Home shows.
-    compose: Option<Compose>,
-    /// A Home chip's drop-down, while open.
+    /// A Settings drop-down, while open.
     popup: Option<Popup>,
     settings: Option<Settings>,
     /// Earlier conversations, read back, while open.
@@ -167,18 +155,12 @@ pub struct Inbox {
     schedules: Option<schedules::SchedulesView>,
     /// Scheduled agents' 30-second check, started on the first render.
     scheduler: Option<Task<()>>,
-    /// The Board (Ctrl+Shift+K), while open.
-    board: Option<board::BoardView>,
-    /// The Board's conductor and plan import, open or not.
-    conductor: board::Conductor,
-    /// The Company (Ctrl+Shift+O): its engine runs open or not.
+    /// The Team Workspace (Ctrl+Shift+O): its engine runs open or not.
     company: company::CompanyUi,
     limits: limits::LimitGuard,
     updates: updates::Updates,
     notices: notices::Notices,
     moves: moves::Moves,
-    /// Grid: one terminal and the others as cards beside it.
-    grid: grid::Grid,
     tips: tips::Tips,
     /// The browser hub, its live view, held clicks and Settings > Browser.
     browser: browser::BrowserWatch,
@@ -306,10 +288,6 @@ impl Render for Inbox {
         self.start_updates(cx);
         self.open_noticed(window, cx);
         self.act_on_moves(window, cx);
-        self.grid_layout(window, cx);
-        if self.home {
-            self.ensure_compose(window, cx);
-        }
         let history = self.history_view(cx);
         let view = self.view(cx);
         self.company_land(window, cx);
@@ -364,6 +342,38 @@ impl Render for Inbox {
 }
 
 impl Inbox {
+    /// Whether any blocking modal dialog or sheet is open on top of the workspace.
+    pub(super) fn dialog_up(&self) -> bool {
+        self.sheet.is_some()
+            || self.settings.is_some()
+            || self.memory.is_some()
+            || self.usage_view.is_some()
+            || self.schedules.is_some()
+            || self.changes.is_some()
+            || self.history.open.is_some()
+    }
+
+    /// Focus an agent seat directly on stage (exiting the Team Workspace view).
+    pub(super) fn open_agent(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if index >= self.fleet.seats.len() {
+            return;
+        }
+        self.company.open = false;
+        self.company.desk = self.fleet.seats[index].spec.person.clone();
+        self.fleet.focus(index, window, cx);
+        cx.notify();
+    }
+
+    /// Switch active project folder and focus its first seat if any.
+    pub(super) fn open_project(&mut self, dir: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.prefs.open_project(&dir);
+        if let Some(index) = self.fleet.seats.iter().position(|s| presets::same_folder(&s.spec.cwd, &dir)) {
+            self.open_agent(index, window, cx);
+        } else {
+            cx.notify();
+        }
+    }
+
     /// The agents: queue, stage, top bar and dock.
     fn agents_view(&self, view: &View, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         div()
@@ -376,7 +386,7 @@ impl Inbox {
             // since GPUI draws no radial gradients.
             .child(div().absolute().left(relative(0.62)).ml(px(-1100.0)).top(relative(-0.12)).mt(px(-460.0)).w(px(2200.0)).h(px(920.0)).child(img(haze()).size_full().object_fit(ObjectFit::Fill)))
             .child(self.top_bar(view, cx))
-            .child(div().flex().flex_1().min_h_0().children(self.queue_unless_wide(view, cx)).child(self.stage_or_grid(view, cx)).children(self.files_view(cx)))
+            .child(div().flex().flex_1().min_h_0().child(self.queue(view, cx)).child(self.stage(view, cx)).children(self.files_view(cx)))
             .child(self.dock(cx))
     }
 }

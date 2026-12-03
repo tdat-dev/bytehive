@@ -1,3 +1,4 @@
+#![allow(dead_code)]
 //! The project board (board.ts, boardfile.ts, kanban.ts in today's app; the
 //! bytehive-mcp server's board.ts and ops.ts): lists of cards in
 //! `<project>/.bytehive/board.json`. Agents change the same file through the
@@ -366,9 +367,10 @@ pub fn board_to_markdown(board: &Board) -> String {
 }
 
 mod file;
-pub mod round;
 
-pub use file::{ReadError, change, mtime, read, save, write_mirror};
+pub use file::{ReadError, mtime, read, save, write_mirror};
+#[cfg(test)]
+pub use file::change;
 #[cfg(test)]
 use file::board_path;
 
