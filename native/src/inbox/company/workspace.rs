@@ -1,8 +1,15 @@
-//! CEO Command Center & Team Agents Workspace (3-column Team-first UI).
-//! Left: Project Connector + CEO + Active Missions + Team Roster (+ Add Specialist) + Quick Solo.
-//! Center: Clean Agent Collaboration Rooms (CEO Room, Mission War Room, Specialist Room, Solo Room)
-//!         with per-member selectable AI engine and ZERO unsolicited raw terminal screens.
-//! Right: Needs You rail (only owner decisions).
+//! Benchmarked v2 Team Agents Workspace (Atoms + Linear + Slack Agent OS + Devin/Factory + Sintra/CrewAI).
+//!
+//! Layout:
+//! - Left (256px): Workspace header, Channels (#team-hq, #mission-...), Department-grouped Team DMs
+//!                 with human avatars + subtle AI corner badges, and Quick Ask (1 agent).
+//! - Center:       Human conversation stream with Presence strip, pinned Mission Pipeline,
+//!                 collapsible Receipt/Handoff cards, 1-click Squad presets, and a clean Slack-style composer
+//!                 with a compact AI Engine dropdown popover (no wall of CLI buttons, no raw terminal jumps).
+//! - Right (340px): Dual-surface rail toggling between Decisions (Needs You) and Artifact/Trace Inspector.
+//! - Top tabs:     Workspace | Team Studio | Team Brain | Office 3D.
+
+use std::collections::BTreeMap;
 
 use crate::company::mission::{MissionStage, MissionState, StageStatus};
 use crate::company::types::{FOUNDER_ID, Rank, RoleDef};
@@ -10,11 +17,43 @@ use crate::presets::PRESETS;
 
 use super::look::*;
 use super::model::{OfficeModel, OfficePerson, OfficeState};
-use super::state::{CenterView, MissionTab};
+use super::state::{CenterView, RightPanel};
 use super::words::*;
 use super::*;
 
-const SIDE_W: f32 = 264.0;
+const SIDE_W: f32 = 256.0;
+
+struct SquadPreset {
+    id: &'static str,
+    title: &'static str,
+    subtitle: &'static str,
+    roles: &'static [&'static str],
+    accent: u32,
+}
+
+const SQUADS: [SquadPreset; 3] = [
+    SquadPreset {
+        id: "product",
+        title: "Product Squad",
+        subtitle: "Researcher, Designer, Developer, QA",
+        roles: &["researcher", "designer", "developer", "qa"],
+        accent: 0x60a5fa,
+    },
+    SquadPreset {
+        id: "engineering",
+        title: "Engineering Squad",
+        subtitle: "Developer, QA",
+        roles: &["developer", "qa"],
+        accent: 0x34d399,
+    },
+    SquadPreset {
+        id: "growth",
+        title: "Growth & Content",
+        subtitle: "Researcher, Marketing, Copywriter",
+        roles: &["researcher", "marketing", "copywriter"],
+        accent: 0xfb923c,
+    },
+];
 
 fn dot_color(s: OfficeState) -> u32 {
     match s {
@@ -27,10 +66,10 @@ fn dot_color(s: OfficeState) -> u32 {
 
 fn state_word(s: OfficeState) -> &'static str {
     match s {
-        OfficeState::Needs => "Needs input",
+        OfficeState::Needs => "Needs your input",
         OfficeState::Working => "Working",
         OfficeState::Review => "Ready for review",
-        OfficeState::Idle => "Ready",
+        OfficeState::Idle => "Online",
         OfficeState::Stopped => "Standby",
     }
 }
@@ -49,16 +88,64 @@ fn ai_label(cli: &str) -> String {
     crate::presets::preset(cli).map(|p| p.label.to_string()).unwrap_or_else(|| cli.to_string())
 }
 
+/// Parses "#rrggbb" into a u32 color, falling back to a calm avatar tint.
+pub(crate) fn parse_hex_color(hex: &str, fallback: u32) -> u32 {
+    let trimmed = hex.trim().trim_start_matches('#');
+    if trimmed.len() == 6 {
+        u32::from_str_radix(trimmed, 16).unwrap_or(fallback)
+    } else {
+        fallback
+    }
+}
+
+/// Two-letter human initials for circular teammate avatars ("Founder" -> "CE", "Ana" -> "AN").
+pub(crate) fn person_initials(name: &str, is_ceo: bool) -> String {
+    if is_ceo {
+        return "CE".into();
+    }
+    let parts: Vec<&str> = name.split_whitespace().filter(|w| !w.is_empty()).collect();
+    if parts.len() >= 2 {
+        let a = parts[0].chars().next().unwrap_or('?');
+        let b = parts[1].chars().next().unwrap_or('?');
+        format!("{}{}", a.to_uppercase(), b.to_uppercase())
+    } else {
+        let s: String = name.chars().take(2).collect();
+        if s.is_empty() { "AI".into() } else { s.to_uppercase() }
+    }
+}
+
+/// Turns a mission title into a Slack-style channel slug ("Build landing page" -> "build-landing-page").
+pub(crate) fn channel_slug(title: &str) -> String {
+    let mut slug = String::new();
+    let mut last_dash = false;
+    for ch in title.chars() {
+        if ch.is_ascii_alphanumeric() {
+            slug.push(ch.to_ascii_lowercase());
+            last_dash = false;
+        } else if !last_dash && !slug.is_empty() {
+            slug.push('-');
+            last_dash = true;
+        }
+        if slug.len() >= 24 {
+            break;
+        }
+    }
+    let clean = slug.trim_matches('-').to_string();
+    if clean.is_empty() { "mission".into() } else { clean }
+}
+
 /// Strips raw CLI terminal box-drawing borders, prompt bars, and empty lines so
-/// Agent Rooms display clean, readable status lines instead of terminal chrome.
+/// Trace Inspector and Activity cards display clean human-readable lines.
 pub(crate) fn clean_agent_output(raw: &str, max_lines: usize) -> Vec<String> {
     let mut lines: Vec<String> = raw
         .lines()
         .map(str::trim)
         .filter(|l| !l.is_empty())
         .filter(|l| {
-            // Skip horizontal rules and pure box-drawing chrome
-            let non_chrome = l.chars().filter(|c| !matches!(c, '─' | '━' | '═' | '│' | '┃' | '╭' | '╮' | '╰' | '╯' | '┌' | '┐' | '└' | '┘' | '├' | '┤' | '┬' | '┴' | '┼' | '-' | '_' | ' ')).count();
+            let non_chrome = l
+                .chars()
+                .filter(|c| !matches!(c, '─' | '━' | '═' | '│' | '┃' | '╭' | '╮' | '╰' | '╯' | '┌' | '┐' | '└' | '┘' | '├' | '┤' | '┬' | '┴' | '┼' | '-' | '_' | ' '))
+                .count();
             non_chrome > 1
         })
         .filter(|l| {
@@ -80,6 +167,43 @@ pub(crate) fn clean_agent_output(raw: &str, max_lines: usize) -> Vec<String> {
 }
 
 impl Inbox {
+    /// Human-first teammate avatar: colored circle with initials + tiny AI engine badge in the bottom-right corner.
+    fn co_avatar(&self, name: &str, shirt_hex: &str, cli: &str, is_ceo: bool, size: f32) -> Div {
+        let fallback = if is_ceo { HONEY } else { 0x60a5fa };
+        let tint = parse_hex_color(shirt_hex, fallback);
+        let init = person_initials(name, is_ceo);
+        let badge = (size * 0.46).clamp(12.0, 16.0);
+        let font = (size * 0.36).clamp(9.5, 13.5);
+        div()
+            .relative()
+            .flex_none()
+            .size(px(size))
+            .child(
+                div()
+                    .size_full()
+                    .rounded_full()
+                    .bg(c(tint).opacity(0.22))
+                    .shadow(vec![ring(c(tint).opacity(0.55))])
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(px(font))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(c(INK))
+                    .child(init),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .right(px(-2.0))
+                    .bottom(px(-2.0))
+                    .p(px(1.5))
+                    .rounded_full()
+                    .bg(c(PANEL))
+                    .child(self.mark(cli, badge, badge * 0.35)),
+            )
+    }
+
     /// Available AI presets ordered with installed CLIs first.
     fn co_ai_choices(&self, extra_active: Option<&str>) -> Vec<(&'static str, &'static str, &'static str, bool)> {
         let installed = self.company.installed_clis.as_deref().unwrap_or(&[]);
@@ -99,18 +223,51 @@ impl Inbox {
         out
     }
 
-    /// Reusable AI Engine selector strip showing real brand icons and installed engines.
-    fn co_ai_strip<F>(&self, id_prefix: &'static str, active_cli: &str, on_pick: F, cx: &mut Context<Self>) -> Div
+    /// Compact AI badge pill ("[icon] Codex v") that toggles a clean dropdown popover.
+    fn co_ai_pill(&self, id: &'static str, picker_key: &'static str, active_cli: &str, cx: &mut Context<Self>) -> Stateful<Div> {
+        let open = self.company.ai_picker.as_deref() == Some(picker_key);
+        let prog = crate::presets::preset(active_cli).map(|p| p.program).unwrap_or(active_cli);
+        let label = ai_label(active_cli);
+        div()
+            .id(id)
+            .cursor_pointer()
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .h(px(28.0))
+            .pl(px(6.0))
+            .pr(px(10.0))
+            .rounded_full()
+            .bg(if open { c(HONEY).opacity(0.2) } else { white_at(0.06) })
+            .shadow(vec![ring(if open { c(HONEY).opacity(0.55) } else { line() })])
+            .hover(|h| h.bg(white_at(0.11)))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.company.room_menu = false;
+                if this.company.ai_picker.as_deref() == Some(picker_key) {
+                    this.company.ai_picker = None;
+                } else {
+                    this.company.ai_picker = Some(picker_key.to_string());
+                }
+                cx.notify();
+            }))
+            .child(self.mark(prog, 15.0, 4.0))
+            .child(text(META, INK).child(label))
+            .child(text(META, INK_3).child("v"))
+    }
+
+    /// Clean inline popover for choosing an AI engine (only shown when its compact pill is clicked).
+    fn co_ai_popover<F>(&self, id_prefix: &'static str, active_cli: &str, show_apply_all: bool, on_pick: F, cx: &mut Context<Self>) -> Div
     where
         F: Fn(&mut Self, &'static str, &mut Context<Self>) + Clone + 'static,
     {
         let choices = self.co_ai_choices(Some(active_cli));
         let active_id = crate::presets::preset(active_cli).map(|p| p.id).unwrap_or(active_cli);
-        let mut row = div().flex().flex_wrap().items_center().gap(px(6.0));
+        let active_for_all = active_cli.to_string();
+        let mut list = div().flex().flex_wrap().gap(px(6.0));
         for (id, label, prog, installed) in choices {
             let on = id.eq_ignore_ascii_case(active_id);
             let cb = on_pick.clone();
-            row = row.child(
+            list = list.child(
                 div()
                     .id(SharedString::from(format!("{id_prefix}-{id}")))
                     .cursor_pointer()
@@ -125,20 +282,66 @@ impl Inbox {
                     .font_weight(if on { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
                     .when(on, |d| d.bg(c(HONEY).opacity(0.22)).text_color(c(INK)).shadow(vec![ring(c(HONEY).opacity(0.6))]))
                     .when(!on, |d| d.bg(white_at(0.05)).text_color(c(INK_2)).hover(|h| h.bg(white_at(0.1)).text_color(c(INK))))
-                    .when(!installed && !on, |d| d.opacity(0.55))
-                    .on_click(cx.listener(move |this, _, _, cx| cb(this, id, cx)))
-                    .child(self.mark(prog, 16.0, 4.0))
+                    .when(!installed && !on, |d| d.opacity(0.5))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cb(this, id, cx);
+                        this.company.ai_picker = None;
+                        cx.notify();
+                    }))
+                    .child(self.mark(prog, 15.0, 4.0))
                     .child(label),
             );
         }
-        row
+        let mut box_div = card()
+            .p(px(S2))
+            .bg(c(RAISED))
+            .shadow(vec![ring(c(HONEY).opacity(0.35)), lift()])
+            .gap(px(S2))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(text(META, INK_3).child("Select AI Engine"))
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("{id_prefix}-close")))
+                            .cursor_pointer()
+                            .px(px(6.0))
+                            .rounded(px(6.0))
+                            .hover(|h| h.bg(white_at(0.08)))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.company.ai_picker = None;
+                                cx.notify();
+                            }))
+                            .child(text(META, INK_3).child("x")),
+                    ),
+            )
+            .child(list);
+        if show_apply_all {
+            box_div = box_div.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .pt(px(4.0))
+                    .border_t_1()
+                    .border_color(line())
+                    .child(text(META, INK_3).child("Want the whole team on this engine?"))
+                    .child(button("co-pop-apply-all", format!("Apply {} to all", ai_label(&active_for_all)), Btn::Secondary, true, false).on_click(cx.listener(move |this, _, _, cx| {
+                        this.co_set_team_ai(&active_for_all, cx);
+                        this.company.ai_picker = None;
+                    }))),
+            );
+        }
+        box_div
     }
 
-    /// Center + Left columns of the CEO & Team Agents Workspace.
+    /// Center + Left columns of the Team Agents Workspace.
     pub(super) fn co_workspace(
         &mut self,
         m: &OfficeModel,
-        missions: &std::collections::BTreeMap<String, MissionState>,
+        missions: &BTreeMap<String, MissionState>,
         roles: &[RoleDef],
         compact: bool,
         cx: &mut Context<Self>,
@@ -158,10 +361,11 @@ impl Inbox {
             .into_any_element()
     }
 
+    /// Left Sidebar: Slack + Linear + Sintra org directory (Channels + Department-grouped DMs + Quick Ask).
     fn co_sidebar(
         &self,
         m: &OfficeModel,
-        missions: &std::collections::BTreeMap<String, MissionState>,
+        missions: &BTreeMap<String, MissionState>,
         roles: &[RoleDef],
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -179,131 +383,138 @@ impl Inbox {
             .gap(px(S3))
             .overflow_y_scroll();
 
-        // 0. Connected project bar + direct "+ Project" picker
+        // 0. Workspace Header: Project name + live teammate count + folder picker
         let proj_names: Vec<String> = m.floors.iter().map(|f| f.name.clone()).collect();
-        let proj_text = if proj_names.is_empty() { "No project connected".to_string() } else { proj_names.join(", ") };
+        let proj_title = if proj_names.is_empty() { "No project folder".to_string() } else { proj_names.join(", ") };
+        let total_people = m.everyone().count();
+        let active_people = m.everyone().filter(|p| p.state == OfficeState::Working).count();
+        let presence_sub = if active_people > 0 {
+            format!("{total_people} teammates · {active_people} working")
+        } else {
+            format!("{total_people} teammates online")
+        };
         col = col.child(
             div()
                 .flex()
                 .items_center()
                 .justify_between()
                 .gap(px(S1))
-                .px(px(S2))
-                .py(px(6.0))
-                .rounded(px(10.0))
-                .bg(white_at(0.03))
+                .pb(px(S2))
+                .border_b_1()
+                .border_color(line())
                 .child(
                     div()
                         .flex_1()
                         .min_w_0()
-                        .child(text(META, INK_3).child("PROJECT"))
-                        .child(text(ROW, INK).truncate().child(proj_text)),
+                        .child(text(ROW, INK).font_weight(FontWeight::SEMIBOLD).truncate().child(proj_title))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(5.0))
+                                .child(div().size(px(6.0)).rounded_full().bg(c(if active_people > 0 { WORK } else { HONEY })))
+                                .child(text(META, INK_3).truncate().child(presence_sub)),
+                        ),
                 )
                 .child(button("co-pick-project", "+ Folder", Btn::Secondary, true, false).on_click(cx.listener(|this, _, window, cx| this.co_pick_project(window, cx)))),
         );
 
-        // 1. CEO card at top (opens CEO Room inside Center Stage, never raw terminal)
-        if let Some(ceo) = &m.founder {
-            let tone = dot_color(ceo.state);
-            let active = matches!(self.company.center, CenterView::Ceo);
-            let ceo_ai = ai_label(&ceo.cli);
-            let ceo_row = div()
-                .id("co-ceo-row")
-                .flex()
-                .items_center()
-                .gap(px(S2))
-                .p(px(S2))
-                .rounded(px(12.0))
-                .bg(c(RAISED))
-                .shadow(vec![ring(if active { c(HONEY).opacity(0.55) } else { line() })])
-                .cursor_pointer()
-                .hover(|s| s.bg(c(OVER)))
-                .tooltip(tip("Open CEO Command Room"))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.company.center = CenterView::Ceo;
-                    this.company.solo_mode = false;
-                    this.company.inspect_console = false;
-                    cx.notify();
-                }))
-                .child(self.mark(&ceo.cli, 30.0, 9.0))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .justify_between()
-                                .gap(px(4.0))
-                                .child(text(ROW, INK).child("CEO"))
-                                .child(text(META, HONEY).child(ceo_ai)),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(6.0))
-                                .child(div().size(px(7.0)).rounded_full().bg(c(tone)))
-                                .child(text(META, INK_3).truncate().child(ceo.doing.clone().unwrap_or_else(|| state_word(ceo.state).into()))),
-                        ),
-                );
-            col = col.child(ceo_row);
-        }
+        // 1. CHANNELS (# team-hq + one channel per active mission)
+        let hq_selected = matches!(self.company.center, CenterView::Ceo);
+        let mut ch_list = div()
+            .flex()
+            .flex_col()
+            .gap(px(2.0))
+            .child(text(META, INK_3).px(px(S1)).child("CHANNELS"))
+            .child(
+                div()
+                    .id("co-ch-hq")
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .px(px(S2))
+                    .py(px(7.0))
+                    .rounded(px(9.0))
+                    .cursor_pointer()
+                    .when(hq_selected, |s| s.bg(c(RAISED)).shadow(vec![ring(line())]))
+                    .when(!hq_selected, |s| s.hover(|h| h.bg(white_at(0.04))))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.company.center = CenterView::Ceo;
+                        this.company.solo_mode = false;
+                        this.company.ai_picker = None;
+                        this.company.room_menu = false;
+                        cx.notify();
+                    }))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(7.0))
+                            .child(text(ROW, HONEY).child("#"))
+                            .child(text(ROW, if hq_selected { INK } else { INK_2 }).child("team-hq")),
+                    )
+                    .child(text(META, INK_3).child("CEO")),
+            );
 
-        // 2. Active Missions
-        let mut m_list = div().flex().flex_col().gap(px(2.0)).child(text(META, INK_3).px(px(S1)).child("ACTIVE MISSIONS"));
-        if m.jobs.is_empty() {
-            m_list = m_list.child(text(META, INK_3).px(px(S1)).py(px(S1)).child("No active missions yet."));
-        } else {
-            for j in &m.jobs {
-                let id = j.id.clone();
-                let selected = matches!(&self.company.center, CenterView::Mission(cur) if cur == &id);
-                let stage_meta = missions.get(&j.id).map(|ms| {
-                    let done = ms.stages.iter().filter(|s| s.status == StageStatus::Done).count();
-                    format!("{done}/{} stages", ms.stages.len())
-                });
-                let sub = stage_meta.unwrap_or_else(|| j.label.to_string());
-                m_list = m_list.child(
-                    div()
-                        .id(SharedString::from(format!("co-m-{id}")))
-                        .flex()
-                        .flex_col()
-                        .px(px(S2))
-                        .py(px(6.0))
-                        .rounded(px(10.0))
-                        .cursor_pointer()
-                        .when(selected, |s| s.bg(c(RAISED)).shadow(vec![ring(line())]))
-                        .when(!selected, |s| s.hover(|h| h.bg(white_at(0.03))))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.company.selected_mission = Some(id.clone());
-                            this.company.center = CenterView::Mission(id.clone());
-                            this.company.selected_artifact = None;
-                            this.company.solo_mode = false;
-                            cx.notify();
-                        }))
-                        .child(text(ROW, INK).truncate().child(j.title.clone()))
-                        .child(text(META, INK_3).truncate().child(sub)),
-                );
-            }
+        for j in &m.jobs {
+            let id = j.id.clone();
+            let selected = matches!(&self.company.center, CenterView::Mission(cur) if cur == &id);
+            let slug = channel_slug(&j.title);
+            let badge = missions.get(&j.id).map(|ms| {
+                let done = ms.stages.iter().filter(|s| s.status == StageStatus::Done).count();
+                format!("{done}/{}", ms.stages.len())
+            });
+            ch_list = ch_list.child(
+                div()
+                    .id(SharedString::from(format!("co-m-{id}")))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(6.0))
+                    .px(px(S2))
+                    .py(px(7.0))
+                    .rounded(px(9.0))
+                    .cursor_pointer()
+                    .when(selected, |s| s.bg(c(RAISED)).shadow(vec![ring(line())]))
+                    .when(!selected, |s| s.hover(|h| h.bg(white_at(0.04))))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.company.selected_mission = Some(id.clone());
+                        this.company.center = CenterView::Mission(id.clone());
+                        this.company.solo_mode = false;
+                        this.company.ai_picker = None;
+                        this.company.room_menu = false;
+                        cx.notify();
+                    }))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(7.0))
+                            .min_w_0()
+                            .child(text(ROW, INK_3).child("#"))
+                            .child(text(ROW, if selected { INK } else { INK_2 }).truncate().child(slug)),
+                    )
+                    .children(badge.map(|b| div().px(px(6.0)).py(px(1.0)).rounded_full().bg(white_at(0.06)).child(text(META, INK_3).child(b)))),
+            );
         }
-        col = col.child(m_list);
+        col = col.child(ch_list);
 
-        // 3. Team Roster (Specialists) + "+ Add" inline specialist assembler
-        let specialists: Vec<&OfficePerson> = m.floors.iter().flat_map(|f| f.people.iter()).collect();
+        // 2. TEAM DIRECTORY (Department-grouped human teammates for 1-1 DMs)
         let adding = self.company.adding_specialist;
-        let mut r_list = div().flex().flex_col().gap(px(4.0)).child(
+        let mut dir = div().flex().flex_col().gap(px(6.0)).child(
             div()
                 .flex()
                 .items_center()
                 .justify_between()
                 .px(px(S1))
-                .child(text(META, INK_3).child("TEAM ROSTER"))
-                .child(button("co-toggle-hire", if adding { "Close" } else { "+ Add" }, Btn::Secondary, true, false).on_click(cx.listener(|this, _, _, cx| {
+                .child(text(META, INK_3).child("TEAM"))
+                .child(button("co-toggle-hire", if adding { "Done" } else { "+ Hire" }, Btn::Secondary, true, false).on_click(cx.listener(|this, _, _, cx| {
                     this.company.adding_specialist = !this.company.adding_specialist;
+                    this.company.ai_picker = None;
                     cx.notify();
                 }))),
         );
+
         if adding {
             let hire_cli = if self.company.hire_cli.is_empty() {
                 m.founder.as_ref().map(|f| f.cli.clone()).unwrap_or_else(|| self.co_preferred_cli())
@@ -311,83 +522,155 @@ impl Inbox {
                 self.company.hire_cli.clone()
             };
             let staff_roles: Vec<&RoleDef> = roles.iter().filter(|r| r.rank != Rank::Founder).collect();
-            let cli_for_hire = hire_cli.clone();
             let mut role_btns = div().flex().flex_wrap().gap(px(4.0));
             for r in staff_roles {
                 let rid = r.id.clone();
                 let title = r.title.clone();
-                let cli_click = cli_for_hire.clone();
+                let cli_click = hire_cli.clone();
                 role_btns = role_btns.child(
                     button(SharedString::from(format!("co-hire-r-{rid}")), format!("+ {title}"), Btn::Secondary, true, false)
                         .on_click(cx.listener(move |this, _, _, cx| this.co_hire_specialist(&rid, &cli_click, cx))),
                 );
             }
-            r_list = r_list.child(
+            let picker_open = self.company.ai_picker.as_deref() == Some("hire");
+            dir = dir.child(
                 card()
                     .p(px(S2))
                     .gap(px(S2))
-                    .child(text(META, INK_3).child("1. Pick AI engine"))
-                    .child(self.co_ai_strip(
-                        "co-hire-ai",
-                        &hire_cli,
-                        |this, id, cx| {
-                            this.company.hire_cli = id.to_string();
-                            cx.notify();
-                        },
-                        cx,
-                    ))
-                    .child(text(META, INK_3).child("2. Add specialist role"))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(text(META, INK_3).child("Engine"))
+                            .child(self.co_ai_pill("co-hire-ai-btn", "hire", &hire_cli, cx)),
+                    )
+                    .when(picker_open, |d| {
+                        d.child(self.co_ai_popover(
+                            "co-hire-pop",
+                            &hire_cli,
+                            false,
+                            |this, id, _| {
+                                this.company.hire_cli = id.to_string();
+                            },
+                            cx,
+                        ))
+                    })
                     .child(role_btns),
             );
         }
+
+        // Leadership: CEO
+        if let Some(ceo) = &m.founder {
+            let tone = dot_color(ceo.state);
+            let active = matches!(self.company.center, CenterView::Ceo);
+            dir = dir.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.0))
+                    .child(text(META, INK_3).px(px(S1)).child("Leadership"))
+                    .child(
+                        div()
+                            .id("co-ceo-row")
+                            .flex()
+                            .items_center()
+                            .gap(px(8.0))
+                            .px(px(S2))
+                            .py(px(6.0))
+                            .rounded(px(10.0))
+                            .cursor_pointer()
+                            .when(active, |s| s.bg(c(RAISED)).shadow(vec![ring(line())]))
+                            .when(!active, |s| s.hover(|h| h.bg(white_at(0.04))))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.company.center = CenterView::Ceo;
+                                this.company.solo_mode = false;
+                                this.company.ai_picker = None;
+                                this.company.room_menu = false;
+                                cx.notify();
+                            }))
+                            .child(self.co_avatar("CEO", &ceo.shirt, &ceo.cli, true, 28.0))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(5.0))
+                                            .child(text(ROW, INK).child("CEO"))
+                                            .child(div().size(px(6.0)).rounded_full().bg(c(tone))),
+                                    )
+                                    .child(text(META, INK_3).truncate().child(ceo.doing.clone().unwrap_or_else(|| "Team Lead".into()))),
+                            ),
+                    ),
+            );
+        }
+
+        // Specialists grouped by Department
+        let specialists: Vec<&OfficePerson> = m.floors.iter().flat_map(|f| f.people.iter()).collect();
         if specialists.is_empty() {
-            r_list = r_list.child(text(META, INK_3).px(px(S1)).py(px(S1)).child("Click + Add or message CEO to build your team."));
+            dir = dir.child(text(META, INK_3).px(px(S1)).child("No specialists hired yet. Pick a squad in #team-hq or click + Hire."));
         } else {
+            let mut by_dept: BTreeMap<String, Vec<&OfficePerson>> = BTreeMap::new();
             for p in specialists {
-                let pid = p.id.clone();
-                let tone = dot_color(p.state);
-                let selected = matches!(&self.company.center, CenterView::Agent(cur) if cur == &pid);
-                let p_ai = ai_label(&p.cli);
-                r_list = r_list.child(
-                    div()
-                        .id(SharedString::from(format!("co-r-{pid}")))
-                        .flex()
-                        .items_center()
-                        .gap(px(S2))
-                        .px(px(S2))
-                        .py(px(6.0))
-                        .rounded(px(10.0))
-                        .cursor_pointer()
-                        .when(selected, |s| s.bg(c(RAISED)).shadow(vec![ring(line())]))
-                        .when(!selected, |s| s.hover(|s| s.bg(white_at(0.04))))
-                        .tooltip(tip(open_desk(&p.name)))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.company.center = CenterView::Agent(pid.clone());
-                            this.company.solo_mode = false;
-                            this.company.inspect_console = false;
-                            cx.notify();
-                        }))
-                        .child(self.mark(&p.cli, 22.0, 6.0))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap(px(6.0))
-                                        .child(div().flex_none().size(px(7.0)).rounded_full().bg(c(tone)))
-                                        .child(text(ROW, INK).truncate().child(p.name.clone())),
-                                )
-                                .child(text(META, INK_3).truncate().child(format!("{} · {p_ai}", p.title))),
-                        ),
-                );
+                let dept = roles
+                    .iter()
+                    .find(|r| r.title.eq_ignore_ascii_case(&p.title))
+                    .map(|r| r.department.clone())
+                    .unwrap_or_else(|| "Specialists".into());
+                by_dept.entry(dept).or_default().push(p);
+            }
+            for (dept, people) in by_dept {
+                let mut grp = div().flex().flex_col().gap(px(2.0)).child(text(META, INK_3).px(px(S1)).child(dept));
+                for p in people {
+                    let pid = p.id.clone();
+                    let tone = dot_color(p.state);
+                    let selected = matches!(&self.company.center, CenterView::Agent(cur) if cur == &pid);
+                    grp = grp.child(
+                        div()
+                            .id(SharedString::from(format!("co-r-{pid}")))
+                            .flex()
+                            .items_center()
+                            .gap(px(8.0))
+                            .px(px(S2))
+                            .py(px(6.0))
+                            .rounded(px(10.0))
+                            .cursor_pointer()
+                            .when(selected, |s| s.bg(c(RAISED)).shadow(vec![ring(line())]))
+                            .when(!selected, |s| s.hover(|h| h.bg(white_at(0.04))))
+                            .tooltip(tip(open_desk(&p.name)))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.company.center = CenterView::Agent(pid.clone());
+                                this.company.solo_mode = false;
+                                this.company.ai_picker = None;
+                                this.company.room_menu = false;
+                                cx.notify();
+                            }))
+                            .child(self.co_avatar(&p.name, &p.shirt, &p.cli, false, 28.0))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(5.0))
+                                            .child(text(ROW, INK).truncate().child(p.name.clone()))
+                                            .child(div().flex_none().size(px(6.0)).rounded_full().bg(c(tone))),
+                                    )
+                                    .child(text(META, INK_3).truncate().child(p.doing.clone().unwrap_or_else(|| p.title.clone()))),
+                            ),
+                    );
+                }
+                dir = dir.child(grp);
             }
         }
-        col = col.child(r_list);
+        col = col.child(dir);
 
-        // 4. Quick Solo agents (only shown when any standalone solo agent exists)
+        // 3. QUICK ASK (1-off tasks)
         let solos: Vec<(usize, String, String)> = self
             .fleet
             .seats
@@ -396,69 +679,109 @@ impl Inbox {
             .filter(|(_, s)| s.spec.person.is_none())
             .map(|(i, s)| (i, s.spec.title.clone().unwrap_or_else(|| s.spec.name.clone()), s.spec.cli.clone()))
             .collect();
-        if !solos.is_empty() {
-            let mut s_list = div().flex().flex_col().gap(px(2.0)).child(text(META, INK_3).px(px(S1)).child("QUICK SOLO"));
-            for (idx, title, cli) in solos {
-                let selected = matches!(self.company.center, CenterView::Solo(cur) if cur == idx);
-                let label = ai_label(&cli);
-                s_list = s_list.child(
-                    div()
-                        .id(SharedString::from(format!("co-solo-{idx}")))
-                        .flex()
-                        .items_center()
-                        .gap(px(S2))
-                        .px(px(S2))
-                        .py(px(6.0))
-                        .rounded(px(10.0))
-                        .cursor_pointer()
-                        .when(selected, |s| s.bg(c(RAISED)).shadow(vec![ring(line())]))
-                        .when(!selected, |s| s.hover(|s| s.bg(white_at(0.04))))
-                        .on_click(cx.listener(move |this, _, window, cx| this.co_open_solo_seat(idx, window, cx)))
-                        .child(self.mark(&cli, 20.0, 5.0))
-                        .child(div().flex_1().min_w_0().child(text(ROW, INK).truncate().child(title)).child(text(META, INK_3).child(label))),
-                );
-            }
-            col = col.child(s_list);
+        let mut s_list = div().flex().flex_col().gap(px(2.0)).pt(px(S1)).border_t_1().border_color(line()).child(text(META, INK_3).px(px(S1)).child("QUICK ASK"));
+        for (idx, title, cli) in solos {
+            let selected = matches!(self.company.center, CenterView::Solo(cur) if cur == idx);
+            s_list = s_list.child(
+                div()
+                    .id(SharedString::from(format!("co-solo-{idx}")))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .px(px(S2))
+                    .py(px(6.0))
+                    .rounded(px(9.0))
+                    .cursor_pointer()
+                    .when(selected, |s| s.bg(c(RAISED)).shadow(vec![ring(line())]))
+                    .when(!selected, |s| s.hover(|h| h.bg(white_at(0.04))))
+                    .on_click(cx.listener(move |this, _, window, cx| this.co_open_solo_seat(idx, window, cx)))
+                    .child(self.mark(&cli, 18.0, 5.0))
+                    .child(div().flex_1().min_w_0().child(text(ROW, INK).truncate().child(title)).child(text(META, INK_3).child(ai_label(&cli)))),
+            );
         }
+        s_list = s_list.child(
+            div()
+                .id("co-quick-ask-new")
+                .flex()
+                .items_center()
+                .gap(px(7.0))
+                .px(px(S2))
+                .py(px(6.0))
+                .rounded(px(9.0))
+                .cursor_pointer()
+                .hover(|h| h.bg(white_at(0.04)))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.company.solo_mode = true;
+                    this.company.center = CenterView::Ceo;
+                    cx.notify();
+                }))
+                .child(text(META, INK_3).child("+"))
+                .child(text(META, INK_2).child("Ask 1 agent directly")),
+        );
+        col = col.child(s_list);
 
         col.into_any_element()
+    }
+
+    /// Overlapping teammate avatar strip shown in the top-right of #team-hq and #mission headers.
+    fn co_presence_strip(&self, m: &OfficeModel, cx: &mut Context<Self>) -> Div {
+        let mut strip = div().flex().items_center().gap(px(4.0));
+        for p in m.everyone().take(6) {
+            let pid = p.id.clone();
+            let is_ceo = p.rank == Rank::Founder;
+            let tip_text = format!("{} · {} ({})", if is_ceo { "CEO" } else { p.name.as_str() }, p.title, ai_label(&p.cli));
+            strip = strip.child(
+                div()
+                    .id(SharedString::from(format!("co-pres-{pid}")))
+                    .cursor_pointer()
+                    .tooltip(tip(tip_text))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.company.center = if is_ceo { CenterView::Ceo } else { CenterView::Agent(pid.clone()) };
+                        this.company.solo_mode = false;
+                        cx.notify();
+                    }))
+                    .child(self.co_avatar(if is_ceo { "CEO" } else { &p.name }, &p.shirt, &p.cli, is_ceo, 26.0)),
+            );
+        }
+        strip
     }
 
     fn co_center(
         &self,
         m: &OfficeModel,
-        missions: &std::collections::BTreeMap<String, MissionState>,
+        missions: &BTreeMap<String, MissionState>,
         roles: &[RoleDef],
         compact: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let body: AnyElement = match &self.company.center {
-            CenterView::Ceo => self.co_ceo_room(m, missions, roles, cx),
+            CenterView::Ceo => self.co_team_hq(m, missions, cx),
             CenterView::Mission(id) => {
                 if let Some(ms) = missions.get(id) {
-                    self.co_mission_room(ms, m, cx)
+                    self.co_mission_channel(ms, m, cx)
                 } else if let Some(j) = m.jobs.iter().find(|j| &j.id == id) {
-                    self.co_job_planning_room(j, m, cx)
+                    self.co_job_planning_channel(j, m, cx)
                 } else {
-                    self.co_ceo_room(m, missions, roles, cx)
+                    self.co_team_hq(m, missions, cx)
                 }
             }
             CenterView::Agent(pid) => {
                 if let Some(p) = m.person(pid) {
-                    self.co_agent_room(p, m, missions, cx)
+                    self.co_dm_room(p, m, missions, roles, cx)
                 } else {
-                    self.co_ceo_room(m, missions, roles, cx)
+                    self.co_team_hq(m, missions, cx)
                 }
             }
             CenterView::Solo(idx) => {
                 if *idx < self.fleet.seats.len() {
                     self.co_solo_room(*idx, cx)
                 } else {
-                    self.co_ceo_room(m, missions, roles, cx)
+                    self.co_team_hq(m, missions, cx)
                 }
             }
         };
 
+        let presence_bar = self.co_live_presence_bar(m);
         let composer = self.co_unified_composer(m, compact, cx);
         div()
             .flex_1()
@@ -472,36 +795,108 @@ impl Inbox {
             .flex()
             .flex_col()
             .child(body)
+            .children(presence_bar)
             .children(composer)
             .into_any_element()
     }
 
-    /// Clean CEO Command Room: choose AI engine for CEO/team, assemble specialists,
-    /// view conversation and structured activity (no raw terminal screen).
-    fn co_ceo_room(
-        &self,
-        m: &OfficeModel,
-        missions: &std::collections::BTreeMap<String, MissionState>,
-        roles: &[RoleDef],
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    /// Subtle live presence / typing bar above the composer when any teammate is actively working.
+    fn co_live_presence_bar(&self, m: &OfficeModel) -> Option<Div> {
+        let active: Vec<String> = m
+            .everyone()
+            .filter(|p| p.state == OfficeState::Working)
+            .map(|p| {
+                let who = if p.rank == Rank::Founder { "CEO".to_string() } else { format!("{} ({})", p.name, p.title) };
+                match &p.doing {
+                    Some(d) => format!("{who}: {d}"),
+                    None => format!("{who} is working..."),
+                }
+            })
+            .collect();
+        if active.is_empty() {
+            return None;
+        }
+        Some(
+            div()
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap(px(8.0))
+                .px(px(S4))
+                .py(px(6.0))
+                .border_t_1()
+                .border_color(line())
+                .bg(c(WORK).opacity(0.06))
+                .child(div().size(px(7.0)).rounded_full().bg(c(WORK)))
+                .child(text(META, INK_2).truncate().child(active.join("  ·  "))),
+        )
+    }
+
+    /// # team-hq: The shared human team war room led by the CEO (Atoms + Slack + Sintra pattern).
+    fn co_team_hq(&self, m: &OfficeModel, missions: &BTreeMap<String, MissionState>, cx: &mut Context<Self>) -> AnyElement {
         let ceo_cli = m.founder.as_ref().map(|f| f.cli.clone()).unwrap_or_else(|| self.co_preferred_cli());
-        let ceo_state = m.founder.as_ref().map(|f| f.state).unwrap_or(OfficeState::Idle);
-        let ceo_cli_all = ceo_cli.clone();
+        let ceo_shirt = m.founder.as_ref().map(|f| f.shirt.clone()).unwrap_or_else(|| "#f5a524".into());
         let specialists: Vec<&OfficePerson> = m.floors.iter().flat_map(|f| f.people.iter()).collect();
-        let staff_roles: Vec<&RoleDef> = roles.iter().filter(|r| r.rank != Rank::Founder).collect();
+        let header_picker = self.company.ai_picker.as_deref() == Some("hdr-ceo");
+        let menu_open = self.company.room_menu;
+        let ceo_seat = self.co_seat(FOUNDER_ID);
 
-        // Clean parsed live activity from CEO seat (stripped of terminal chrome)
-        let ceo_live: Vec<String> = self
-            .co_seat(FOUNDER_ID)
-            .and_then(|i| self.fleet.seats[i].terminal.as_ref())
-            .map(|t| clean_agent_output(&t.read(cx).screen_text(), 8))
-            .unwrap_or_default();
+        // Room Header
+        let header = div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(S2))
+            .px(px(S4))
+            .py(px(12.0))
+            .border_b_1()
+            .border_color(line())
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.0))
+                            .child(text(TITLE, HONEY).child("#"))
+                            .child(text(TITLE, INK).child("team-hq")),
+                    )
+                    .child(text(META, INK_3).truncate().child("Shared team room. Message the CEO or @mention any specialist.")),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(self.co_presence_strip(m, cx))
+                    .child(self.co_ai_pill("co-hdr-ceo-ai", "hdr-ceo", &ceo_cli, cx))
+                    .child(
+                        div()
+                            .id("co-hq-more")
+                            .cursor_pointer()
+                            .h(px(28.0))
+                            .px(px(9.0))
+                            .rounded_full()
+                            .bg(white_at(0.05))
+                            .hover(|h| h.bg(white_at(0.1)))
+                            .flex()
+                            .items_center()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.company.ai_picker = None;
+                                this.company.room_menu = !this.company.room_menu;
+                                cx.notify();
+                            }))
+                            .child(text(META, INK_2).child("...")),
+                    ),
+            );
 
-        let owner_msgs: Vec<String> = self.company.owner_log.iter().filter(|n| n.target == FOUNDER_ID).map(|n| n.text.clone()).collect();
-
-        let mut scroll = div()
-            .id("co-ceo-scroll")
+        // Main scrollable human conversation timeline
+        let mut feed = div()
+            .id("co-hq-scroll")
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
@@ -510,68 +905,41 @@ impl Inbox {
             .flex_col()
             .gap(px(S3));
 
-        // Header
-        scroll = scroll.child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap(px(S2))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(S2))
-                        .child(self.mark(&ceo_cli, 34.0, 10.0))
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .child(text(PAGE, INK).child("CEO Command Room"))
-                                .child(text(META, INK_3).child("Tell the CEO your goal. The CEO plans stages, delegates to specialists, and brings you approvals.")),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(6.0))
-                        .px(px(10.0))
-                        .py(px(5.0))
-                        .rounded_full()
-                        .bg(c(dot_color(ceo_state)).opacity(0.14))
-                        .child(div().size(px(7.0)).rounded_full().bg(c(dot_color(ceo_state))))
-                        .child(text(META, INK).child(state_word(ceo_state))),
-                ),
-        );
+        if header_picker {
+            feed = feed.child(self.co_ai_popover(
+                "co-hdr-ceo-pop",
+                &ceo_cli,
+                true,
+                |this, id, cx| this.co_set_person_cli(FOUNDER_ID, id, cx),
+                cx,
+            ));
+        }
 
-        // AI Engine Selector card (explicitly selectable, never silently forced to Claude)
-        scroll = scroll.child(
-            card()
-                .gap(px(S2))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap(px(S2))
-                        .child(text(ROW, INK).child("Choose AI Engine"))
-                        .child(button("co-apply-all-ai", format!("Apply {} to all roles", ai_label(&ceo_cli)), Btn::Secondary, true, false).on_click(cx.listener(move |this, _, _, cx| {
-                            this.co_set_team_ai(&ceo_cli_all, cx);
-                        }))),
-                )
-                .child(self.co_ai_strip(
-                    "co-ceo-ai",
-                    &ceo_cli,
-                    |this, id, cx| this.co_set_person_cli(FOUNDER_ID, id, cx),
-                    cx,
-                ))
-                .child(text(META, INK_3).child("Each specialist can also run on a different AI engine inside their own room or in Team Studio.")),
-        );
+        if menu_open {
+            feed = feed.child(
+                card()
+                    .p(px(S2))
+                    .flex_row()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(button("co-hq-trace", "Inspect CEO Trace", Btn::Secondary, true, false).on_click(cx.listener(|this, _, _, cx| {
+                        this.company.right_panel = RightPanel::Trace { person_id: FOUNDER_ID.into() };
+                        this.company.room_menu = false;
+                        cx.notify();
+                    })))
+                    .when_some(ceo_seat, |row, idx| {
+                        row.child(button("co-hq-console", "Debug Console", Btn::Secondary, true, false).on_click(cx.listener(move |this, _, window, cx| {
+                            this.company.room_menu = false;
+                            this.co_open_console(idx, window, cx);
+                        })))
+                    }),
+            );
+        }
 
-        // Connect project callout when no floor connected yet
+        // Connect project callout if no folder yet
         if m.floors.is_empty() {
-            scroll = scroll.child(
+            feed = feed.child(
                 card()
                     .bg(c(HONEY).opacity(0.08))
                     .shadow(vec![ring(c(HONEY).opacity(0.35))])
@@ -583,127 +951,398 @@ impl Inbox {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .child(text(ROW, INK).child("Connect a project folder to begin"))
-                            .child(text(META, INK_2).child("Your CEO and specialist team will collaborate directly inside that repository.")),
+                            .child(text(ROW, INK).child("Connect a project folder to invite your team in"))
+                            .child(text(META, INK_2).child("Every specialist collaborates inside your repo using isolated worktrees and structured handoffs.")),
                     )
-                    .child(button("co-connect-first", "Connect Project Folder", Btn::Primary, false, false).on_click(cx.listener(|this, _, window, cx| this.co_pick_project(window, cx)))),
+                    .child(button("co-connect-first", "Connect Folder", Btn::Primary, false, false).on_click(cx.listener(|this, _, window, cx| this.co_pick_project(window, cx)))),
             );
         }
 
-        // Team Lineup / Quick-Assemble specialists
+        // Pinned latest active mission pipeline right inside #team-hq
+        if let Some(ms) = missions.values().next_back() {
+            feed = feed.child(self.co_pinned_pipeline(ms, m, cx));
+        }
+
+        // 1-Click Squad Presets (Sintra / Atoms pattern) when roster is still empty
         if specialists.is_empty() {
-            let cli_for_quick = ceo_cli.clone();
-            let mut quick_btns = div().flex().flex_wrap().gap(px(6.0));
-            for r in staff_roles {
-                let rid = r.id.clone();
-                let title = r.title.clone();
-                let cli_use = cli_for_quick.clone();
-                quick_btns = quick_btns.child(
-                    button(SharedString::from(format!("co-quick-hire-{rid}")), format!("+ {title}"), Btn::Secondary, true, false)
-                        .on_click(cx.listener(move |this, _, _, cx| this.co_hire_specialist(&rid, &cli_use, cx))),
+            let mut squad_row = div().flex().flex_wrap().gap(px(S2));
+            for sq in &SQUADS {
+                let title = sq.title;
+                let roles = sq.roles;
+                let accent = sq.accent;
+                let cli_use = ceo_cli.clone();
+                squad_row = squad_row.child(
+                    div()
+                        .id(SharedString::from(format!("co-sq-{}", sq.id)))
+                        .flex_1()
+                        .min_w(px(185.0))
+                        .p(px(S3))
+                        .rounded(px(12.0))
+                        .bg(c(RAISED))
+                        .shadow(vec![ring(c(accent).opacity(0.35))])
+                        .cursor_pointer()
+                        .hover(|h| h.bg(c(OVER)))
+                        .on_click(cx.listener(move |this, _, _, cx| this.co_hire_squad(title, roles, &cli_use, cx)))
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.0))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .child(text(ROW, INK).font_weight(FontWeight::SEMIBOLD).child(title))
+                                .child(text(META, accent).child("+ Hire")),
+                        )
+                        .child(text(META, INK_3).child(sq.subtitle)),
                 );
             }
-            scroll = scroll.child(
-                card()
+            feed = feed.child(
+                div()
+                    .flex()
+                    .flex_col()
                     .gap(px(S2))
-                    .child(text(ROW, INK).child("Assemble Your Specialist Team"))
-                    .child(text(META, INK_3).child("Add specialists directly now, or let the CEO propose and hire them when you send a mission."))
-                    .child(quick_btns),
+                    .child(text(META, INK_3).child("START WITH A READY-MADE SQUAD (1 CLICK)"))
+                    .child(squad_row),
+            );
+        }
+
+        // Unified human conversation timeline: owner directives + CEO updates + mission handoff receipts
+        let owner_msgs: Vec<(String, String)> = self
+            .company
+            .owner_log
+            .iter()
+            .map(|n| {
+                let target_label = if n.target == FOUNDER_ID {
+                    "CEO".to_string()
+                } else if let Some(p) = m.person(&n.target) {
+                    format!("@{}", p.name)
+                } else {
+                    "Team".to_string()
+                };
+                (target_label, n.text.clone())
+            })
+            .collect();
+
+        let has_timeline = !owner_msgs.is_empty() || missions.values().any(|ms| !ms.feed.is_empty());
+
+        if !has_timeline {
+            // Welcome greeting from CEO as a real teammate message
+            feed = feed.child(
+                div()
+                    .flex()
+                    .items_start()
+                    .gap(px(10.0))
+                    .child(self.co_avatar("CEO", &ceo_shirt, &ceo_cli, true, 34.0))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(4.0))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.0))
+                                    .child(text(ROW, INK).font_weight(FontWeight::SEMIBOLD).child("CEO"))
+                                    .child(text(META, INK_3).child(format!("Team Lead · {}", ai_label(&ceo_cli)))),
+                            )
+                            .child(text(BODY, INK_2).child("Tell me the goal you want shipped. I will assemble the right specialists, coordinate handoffs between Research, Design, Engineering, and QA, and bring you only plans and final approvals."))
+                            .child(div().flex().flex_wrap().gap(px(6.0)).pt(px(6.0)).children(EXAMPLES.iter().map(|ex| {
+                                let s = *ex;
+                                button(SharedString::from(format!("co-ex-{s}")), s, Btn::Secondary, true, false)
+                                    .text_color(c(INK_2))
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.company.solo_mode = false;
+                                        this.co_chip(s, window, cx);
+                                    }))
+                            }))),
+                    ),
             );
         } else {
-            let mut team_grid = div().flex().flex_wrap().gap(px(S2));
-            for p in specialists {
-                let pid = p.id.clone();
-                let tone = dot_color(p.state);
-                let ai = ai_label(&p.cli);
-                team_grid = team_grid.child(
+            for (to, text_body) in owner_msgs.into_iter().rev().take(6).rev() {
+                feed = feed.child(
                     div()
-                        .id(SharedString::from(format!("co-ceo-tm-{pid}")))
-                        .cursor_pointer()
-                        .min_w(px(190.0))
-                        .p(px(S2))
-                        .rounded(px(10.0))
-                        .bg(c(RAISED))
-                        .shadow(vec![ring(line())])
-                        .hover(|h| h.bg(c(OVER)))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.company.center = CenterView::Agent(pid.clone());
-                            cx.notify();
-                        }))
                         .flex()
-                        .items_center()
-                        .gap(px(S2))
-                        .child(self.mark(&p.cli, 24.0, 6.0))
+                        .items_start()
+                        .gap(px(10.0))
+                        .child(
+                            div()
+                                .flex_none()
+                                .size(px(34.0))
+                                .rounded_full()
+                                .bg(white_at(0.1))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_size(px(11.5))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(c(INK))
+                                .child("YOU"),
+                        )
                         .child(
                             div()
                                 .flex_1()
                                 .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .gap(px(2.0))
                                 .child(
                                     div()
                                         .flex()
                                         .items_center()
                                         .gap(px(6.0))
-                                        .child(div().size(px(7.0)).rounded_full().bg(c(tone)))
-                                        .child(text(ROW, INK).truncate().child(p.name.clone())),
+                                        .child(text(ROW, INK).font_weight(FontWeight::SEMIBOLD).child("You"))
+                                        .child(text(META, HONEY).child(format!("-> {to}"))),
                                 )
-                                .child(text(META, INK_3).truncate().child(format!("{} · {ai}", p.title))),
+                                .child(text(BODY, INK).child(text_body)),
                         ),
                 );
             }
-            scroll = scroll.child(div().flex().flex_col().gap(px(S2)).child(text(META, INK_3).child("YOUR TEAM")).child(team_grid));
+
+            // Show mission handoffs & team messages as clean colleague messages + Receipt Cards
+            for ms in missions.values() {
+                for (i, e) in ms.feed.iter().enumerate() {
+                    feed = feed.child(self.co_feed_entry(ms, m, i, e, cx));
+                }
+            }
         }
 
-        // Conversation & Mission Updates
-        if !owner_msgs.is_empty() || !missions.is_empty() || !ceo_live.is_empty() {
-            let mut feed = div().flex().flex_col().gap(px(S2)).child(text(META, INK_3).child("CEO ACTIVITY"));
-            for msg in owner_msgs.iter().rev().take(6) {
-                feed = feed.child(
-                    card()
-                        .bg(c(HONEY).opacity(0.07))
-                        .child(text(META, HONEY).child("You -> CEO"))
-                        .child(text(BODY, INK).child(msg.clone())),
-                );
+        div().flex_1().min_h_0().flex().flex_col().child(header).child(feed).into_any_element()
+    }
+
+    /// Pinned horizontal specialist pipeline (CrewAI + Codex Control Tower pattern).
+    fn co_pinned_pipeline(&self, ms: &MissionState, m: &OfficeModel, cx: &mut Context<Self>) -> Div {
+        let done = ms.stages.iter().filter(|s| s.status == StageStatus::Done).count();
+        let total = ms.stages.len();
+        let mut strip = div().flex().flex_wrap().items_center().gap(px(6.0));
+        for (i, st) in ms.stages.iter().enumerate() {
+            if i > 0 {
+                strip = strip.child(text(META, INK_3).child("->"));
             }
-            if !ceo_live.is_empty() {
-                feed = feed.child(
-                    card()
-                        .child(text(META, WORK).child(format!("CEO ({}) live update", ai_label(&ceo_cli))))
-                        .child(text(BODY, INK_2).child(ceo_live.join("\n"))),
-                );
-            }
-            scroll = scroll.child(feed);
-        } else {
-            scroll = scroll.child(
+            strip = strip.child(self.co_stage_pill(ms, st, m, cx));
+        }
+        card()
+            .p(px(S2))
+            .bg(c(RAISED).opacity(0.75))
+            .gap(px(6.0))
+            .child(
                 div()
                     .flex()
-                    .flex_col()
-                    .gap(px(S2))
-                    .child(text(META, INK_3).child("TRY A TEAM MISSION"))
-                    .child(div().flex().flex_wrap().gap(px(S2)).children(EXAMPLES.iter().map(|ex| {
-                        let s = *ex;
-                        button(SharedString::from(format!("co-ex-{s}")), s, Btn::Secondary, true, false)
-                            .text_color(c(INK_2))
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.company.solo_mode = false;
-                                this.co_chip(s, window, cx);
-                            }))
-                    }))),
+                    .items_center()
+                    .justify_between()
+                    .child(text(META, INK_2).font_weight(FontWeight::SEMIBOLD).truncate().child(ms.title.clone()))
+                    .child(text(META, INK_3).child(format!("{done}/{total} stages"))),
+            )
+            .child(strip)
+    }
+
+    fn co_stage_pill(&self, ms: &MissionState, st: &MissionStage, m: &OfficeModel, cx: &mut Context<Self>) -> AnyElement {
+        let tone = stage_tone(st.status);
+        let who = st.assignee_name.as_deref().unwrap_or(&st.role).to_string();
+        let assignee_id = st.assignee_id.clone();
+        let art = st.output_artifact.clone();
+        let floor_dir = m.floors.iter().find(|f| f.id == st.floor).map(|f| f.dir.clone());
+        let title_click = st.title.clone();
+        let who_click = who.clone();
+        let status_label = st.status.label().to_string();
+        div()
+            .id(SharedString::from(format!("co-st-{}-{}", ms.job_id, st.id)))
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .px(px(9.0))
+            .py(px(5.0))
+            .rounded(px(9.0))
+            .bg(c(PANEL))
+            .shadow(vec![ring(c(tone).opacity(0.45))])
+            .cursor_pointer()
+            .hover(|h| h.bg(c(OVER)))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if let Some(path) = &art {
+                    this.company.right_panel = RightPanel::Artifact {
+                        title: title_click.clone(),
+                        author: who_click.clone(),
+                        path: path.clone(),
+                        floor_dir: floor_dir.clone(),
+                        verdict: Some(status_label.clone()),
+                    };
+                } else if let Some(pid) = &assignee_id {
+                    this.company.right_panel = RightPanel::Trace { person_id: pid.clone() };
+                }
+                cx.notify();
+            }))
+            .child(div().size(px(7.0)).rounded_full().bg(c(tone)))
+            .child(text(META, INK).font_weight(FontWeight::MEDIUM).child(st.title.clone()))
+            .child(text(META, INK_3).child(who))
+            .into_any_element()
+    }
+
+    /// Slack + Linear Parent Surface Primacy: renders each team update as a human colleague message
+    /// with a collapsible Receipt/Handoff Card linking directly into the Right Inspector.
+    fn co_feed_entry(&self, ms: &MissionState, m: &OfficeModel, idx: usize, e: &crate::company::mission::FeedEntry, cx: &mut Context<Self>) -> Div {
+        let person = m.person(&e.from_id);
+        let is_ceo = e.from_id == FOUNDER_ID || e.kind == "ceo";
+        let shirt = person.map(|p| p.shirt.as_str()).unwrap_or(if is_ceo { "#f5a524" } else { "#60a5fa" });
+        let cli = person.map(|p| p.cli.as_str()).unwrap_or("claude");
+        let role_title = person.map(|p| p.title.as_str()).unwrap_or("Specialist");
+        let (badge_tone, badge_word) = match e.kind.as_str() {
+            "handoff" => (WORK, "Handoff"),
+            "verdict" => (REVIEW, "QA Verdict"),
+            "ceo" => (HONEY, "CEO"),
+            _ => (INK_3, "Update"),
+        };
+
+        let trace_key = format!("{}-{idx}", ms.job_id);
+        let expanded = self.company.expanded_traces.contains(&trace_key);
+        let live_trace: Vec<String> = if expanded {
+            self.co_seat(&e.from_id)
+                .and_then(|i| self.fleet.seats[i].terminal.as_ref())
+                .map(|t| clean_agent_output(&t.read(cx).screen_text(), 8))
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+
+        let mut content = div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap(px(4.0))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(text(ROW, INK).font_weight(FontWeight::SEMIBOLD).child(e.from_name.clone()))
+                    .child(text(META, INK_3).child(role_title.to_string()))
+                    .child(div().px(px(6.0)).py(px(1.0)).rounded_full().bg(c(badge_tone).opacity(0.16)).child(text(META, badge_tone).child(badge_word)))
+                    .children(e.stage.as_ref().map(|s| text(META, INK_3).child(format!("#{s}")))),
+            )
+            .child(text(BODY, INK_2).child(e.text.clone()));
+
+        // Handoff / Deliverable Receipt Card
+        if let Some(art) = &e.artifact {
+            let floor_dir = e
+                .stage
+                .as_ref()
+                .and_then(|sid| ms.stages.iter().find(|s| &s.id == sid))
+                .and_then(|st| m.floors.iter().find(|f| f.id == st.floor))
+                .map(|f| f.dir.clone())
+                .or_else(|| m.floors.first().map(|f| f.dir.clone()));
+            let art_title = e
+                .stage
+                .as_ref()
+                .and_then(|sid| ms.stages.iter().find(|s| &s.id == sid).map(|s| s.title.clone()))
+                .unwrap_or_else(|| art.clone());
+            let author = format!("{} · {}", e.from_name, role_title);
+            let art_path = art.clone();
+            let verdict = (e.kind == "verdict").then(|| e.text.clone());
+            let tk = trace_key.clone();
+            let pid_trace = e.from_id.clone();
+
+            content = content.child(
+                card()
+                    .p(px(S2))
+                    .bg(c(RAISED))
+                    .shadow(vec![ring(c(badge_tone).opacity(0.3))])
+                    .gap(px(6.0))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(8.0))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(text(ROW, INK).truncate().child(art.clone()))
+                                    .child(text(META, INK_3).child(format!("Deliverable by {}", e.from_name))),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(4.0))
+                                    .child(button(SharedString::from(format!("co-ins-{idx}")), "Inspect", Btn::Primary, true, false).on_click(cx.listener(move |this, _, _, cx| {
+                                        this.company.right_panel = RightPanel::Artifact {
+                                            title: art_title.clone(),
+                                            author: author.clone(),
+                                            path: art_path.clone(),
+                                            floor_dir: floor_dir.clone(),
+                                            verdict: verdict.clone(),
+                                        };
+                                        cx.notify();
+                                    })))
+                                    .child(button(SharedString::from(format!("co-tr-{idx}")), if expanded { "Hide Trace" } else { "Trace" }, Btn::Secondary, true, false).on_click(cx.listener(move |this, _, _, cx| {
+                                        if !this.company.expanded_traces.remove(&tk) {
+                                            this.company.expanded_traces.insert(tk.clone());
+                                        }
+                                        this.company.right_panel = RightPanel::Trace { person_id: pid_trace.clone() };
+                                        cx.notify();
+                                    }))),
+                            ),
+                    )
+                    .when(expanded && !live_trace.is_empty(), |c_box| {
+                        c_box.child(div().p(px(S2)).rounded(px(8.0)).bg(c(GROUND)).child(text(META, INK_2).child(live_trace.join("\n"))))
+                    }),
             );
         }
 
-        scroll.into_any_element()
+        div()
+            .flex()
+            .items_start()
+            .gap(px(10.0))
+            .child(self.co_avatar(&e.from_name, shirt, cli, is_ceo, 34.0))
+            .child(content)
     }
 
-    /// Shown when a mission was just sent to the CEO and is being planned (before stages are approved).
-    fn co_job_planning_room(&self, j: &super::model::OfficeJob, m: &OfficeModel, cx: &mut Context<Self>) -> AnyElement {
-        let ceo_cli = m.founder.as_ref().map(|f| f.cli.clone()).unwrap_or_else(|| self.co_preferred_cli());
-        let ceo_live: Vec<String> = self
-            .co_seat(FOUNDER_ID)
-            .and_then(|i| self.fleet.seats[i].terminal.as_ref())
-            .map(|t| clean_agent_output(&t.read(cx).screen_text(), 10))
-            .unwrap_or_default();
-        div()
-            .id("co-job-plan-scroll")
+    /// # mission-<slug> channel: pinned pipeline + colleague conversation stream.
+    fn co_mission_channel(&self, ms: &MissionState, m: &OfficeModel, cx: &mut Context<Self>) -> AnyElement {
+        let slug = channel_slug(&ms.title);
+        let done = ms.stages.iter().filter(|s| s.status == StageStatus::Done).count();
+        let total = ms.stages.len();
+
+        let header = div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(S2))
+            .px(px(S4))
+            .py(px(12.0))
+            .border_b_1()
+            .border_color(line())
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.0))
+                            .child(text(TITLE, INK_3).child("#"))
+                            .child(text(TITLE, INK).truncate().child(slug)),
+                    )
+                    .child(text(META, INK_3).truncate().child(ms.summary.clone())),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(self.co_presence_strip(m, cx))
+                    .child(div().px(px(9.0)).py(px(4.0)).rounded_full().bg(white_at(0.06)).child(text(META, INK_2).child(format!("{done}/{total} done")))),
+            );
+
+        let mut feed = div()
+            .id("co-mission-scroll")
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
@@ -711,89 +1350,177 @@ impl Inbox {
             .flex()
             .flex_col()
             .gap(px(S3))
+            .child(self.co_pinned_pipeline(ms, m, cx));
+
+        if ms.feed.is_empty() {
+            feed = feed.child(text(BODY, INK_3).child("Mission is live. Team handoffs and deliverables will stream in here as specialists complete stages."));
+        } else {
+            for (i, e) in ms.feed.iter().enumerate() {
+                feed = feed.child(self.co_feed_entry(ms, m, i, e, cx));
+            }
+        }
+
+        div().flex_1().min_h_0().flex().flex_col().child(header).child(feed).into_any_element()
+    }
+
+    fn co_job_planning_channel(&self, j: &super::model::OfficeJob, m: &OfficeModel, cx: &mut Context<Self>) -> AnyElement {
+        let ceo_cli = m.founder.as_ref().map(|f| f.cli.clone()).unwrap_or_else(|| self.co_preferred_cli());
+        let ceo_shirt = m.founder.as_ref().map(|f| f.shirt.clone()).unwrap_or_else(|| "#f5a524".into());
+        let slug = channel_slug(&j.title);
+        div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
             .child(
                 div()
+                    .flex_none()
                     .flex()
                     .items_center()
                     .justify_between()
-                    .child(text(TITLE, INK).truncate().child(j.title.clone()))
+                    .px(px(S4))
+                    .py(px(12.0))
+                    .border_b_1()
+                    .border_color(line())
+                    .child(text(TITLE, INK).truncate().child(format!("# {slug}")))
                     .child(text(META, HONEY).child(j.label)),
             )
             .child(
-                card()
-                    .child(text(ROW, INK).child(format!("CEO ({}) is structuring the specialist pipeline", ai_label(&ceo_cli))))
-                    .child(text(BODY, INK_2).child("When the plan is ready, it will appear in the Needs You rail on the right for your approval.")),
+                div()
+                    .flex_1()
+                    .p(px(S4))
+                    .flex()
+                    .flex_col()
+                    .gap(px(S3))
+                    .child(
+                        div()
+                            .flex()
+                            .items_start()
+                            .gap(px(10.0))
+                            .child(self.co_avatar("CEO", &ceo_shirt, &ceo_cli, true, 34.0))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(4.0))
+                                    .child(text(ROW, INK).font_weight(FontWeight::SEMIBOLD).child("CEO"))
+                                    .child(text(BODY, INK_2).child(format!("Drafting the specialist pipeline for \"{}\". As soon as the plan is ready, it will appear under Decisions on the right for your approval.", j.title)))
+                                    .child(
+                                        div().pt(px(4.0)).child(button("co-plan-trace", "Inspect CEO Trace", Btn::Secondary, true, false).on_click(cx.listener(|this, _, _, cx| {
+                                            this.company.right_panel = RightPanel::Trace { person_id: FOUNDER_ID.into() };
+                                            cx.notify();
+                                        }))),
+                                    ),
+                            ),
+                    ),
             )
-            .when(!ceo_live.is_empty(), |d| {
-                d.child(card().child(text(META, WORK).child("CEO progress")).child(text(BODY, INK_2).child(ceo_live.join("\n"))))
-            })
             .into_any_element()
     }
 
-    /// Clean Specialist Agent Room inside Center Stage: profile, per-specialist AI selector,
-    /// assigned mission stage, team messages, clean activity (never jumps to raw terminal).
-    fn co_agent_room(
+    /// 1-1 DM Room with a Specialist (Slack DM pattern + compact AI dropdown + subtle "..." menu).
+    fn co_dm_room(
         &self,
         p: &OfficePerson,
         m: &OfficeModel,
-        missions: &std::collections::BTreeMap<String, MissionState>,
+        missions: &BTreeMap<String, MissionState>,
+        roles: &[RoleDef],
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let pid = p.id.clone();
         let pid_ai = pid.clone();
         let pid_wake = pid.clone();
+        let pid_trace = pid.clone();
         let tone = dot_color(p.state);
         let seat_idx = self.co_seat(&p.id);
         let has_changes = seat_idx.is_some_and(|i| self.fleet.seats[i].changes.count.unwrap_or(0) > 0);
-        let clean_lines: Vec<String> = seat_idx
-            .and_then(|i| self.fleet.seats[i].terminal.as_ref())
-            .map(|t| clean_agent_output(&t.read(cx).screen_text(), 14))
-            .unwrap_or_default();
-
-        // Collect stages assigned to this specialist across missions
-        let my_stages: Vec<(String, &MissionStage)> = missions
-            .values()
-            .flat_map(|ms| ms.stages.iter().filter(|st| st.assignee_id.as_deref() == Some(p.id.as_str())).map(move |st| (ms.title.clone(), st)))
-            .collect();
-
-        // Collect messages involving this specialist
-        let mut msgs: Vec<(String, String)> = self
-            .company
-            .owner_log
+        let picker_open = self.company.ai_picker.as_deref() == Some("hdr-agent");
+        let menu_open = self.company.room_menu;
+        let dept = roles
             .iter()
-            .filter(|n| n.target == p.id)
-            .map(|n| ("You".to_string(), n.text.clone()))
-            .collect();
-        for ms in missions.values() {
-            for e in &ms.feed {
-                if e.from_id == p.id || e.from_name.eq_ignore_ascii_case(&p.name) {
-                    msgs.push((format!("{} ({})", e.from_name, e.kind), e.text.clone()));
-                }
-            }
-        }
+            .find(|r| r.title.eq_ignore_ascii_case(&p.title))
+            .map(|r| r.department.clone())
+            .unwrap_or_else(|| "Team".into());
 
-        let mut header_acts = div().flex().items_center().gap(px(S1));
-        if p.state == OfficeState::Stopped {
-            header_acts = header_acts.child(button("co-ag-wake", "Wake", Btn::Primary, true, false).on_click(cx.listener(move |this, _, _, cx| {
-                let r = this.co_engine(cx, |e, host| e.wake_person(host, &pid_wake));
-                this.co_result(r, cx);
-            })));
-        }
-        if let Some(idx) = seat_idx {
-            if has_changes {
-                header_acts = header_acts.child(button("co-ag-changes", "Changes", Btn::Secondary, true, false).on_click(cx.listener(move |this, _, window, cx| {
-                    this.open_changes(idx, window, cx);
-                })));
-            }
-            header_acts = header_acts.child(
-                button("co-ag-debug", "Debug Console", Btn::Secondary, true, false)
-                    .tooltip(tip("Optional: open underlying CLI process console"))
-                    .on_click(cx.listener(move |this, _, window, cx| this.co_open_console(idx, window, cx))),
+        // Room Header
+        let header = div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(S2))
+            .px(px(S4))
+            .py(px(12.0))
+            .border_b_1()
+            .border_color(line())
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.0))
+                    .min_w_0()
+                    .child(self.co_avatar(&p.name, &p.shirt, &p.cli, false, 34.0))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.0))
+                                    .child(text(TITLE, INK).truncate().child(p.name.clone()))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(5.0))
+                                            .px(px(8.0))
+                                            .py(px(2.0))
+                                            .rounded_full()
+                                            .bg(c(tone).opacity(0.16))
+                                            .child(div().size(px(6.0)).rounded_full().bg(c(tone)))
+                                            .child(text(META, INK).child(state_word(p.state))),
+                                    ),
+                            )
+                            .child(text(META, INK_3).truncate().child(format!("{} · {dept}", m.role_of(p)))),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(self.co_ai_pill("co-hdr-ag-ai", "hdr-agent", &p.cli, cx))
+                    .when(has_changes, |row| {
+                        let idx = seat_idx.unwrap_or(0);
+                        row.child(button("co-dm-diff", "Changes", Btn::Secondary, true, false).on_click(cx.listener(move |this, _, window, cx| {
+                            this.open_changes(idx, window, cx);
+                        })))
+                    })
+                    .child(
+                        div()
+                            .id("co-dm-more")
+                            .cursor_pointer()
+                            .h(px(28.0))
+                            .px(px(9.0))
+                            .rounded_full()
+                            .bg(white_at(0.05))
+                            .hover(|h| h.bg(white_at(0.1)))
+                            .flex()
+                            .items_center()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.company.ai_picker = None;
+                                this.company.room_menu = !this.company.room_menu;
+                                cx.notify();
+                            }))
+                            .child(text(META, INK_2).child("...")),
+                    ),
             );
-        }
 
-        let mut scroll = div()
-            .id("co-agent-scroll")
+        let mut feed = div()
+            .id("co-dm-scroll")
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
@@ -802,108 +1529,136 @@ impl Inbox {
             .flex_col()
             .gap(px(S3));
 
-        // Header
-        scroll = scroll.child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap(px(S2))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(S2))
-                        .child(self.mark(&p.cli, 34.0, 10.0))
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap(px(8.0))
-                                        .child(text(PAGE, INK).child(p.name.clone()))
-                                        .child(
-                                            div()
-                                                .flex()
-                                                .items_center()
-                                                .gap(px(5.0))
-                                                .px(px(8.0))
-                                                .py(px(2.0))
-                                                .rounded_full()
-                                                .bg(c(tone).opacity(0.16))
-                                                .child(div().size(px(6.0)).rounded_full().bg(c(tone)))
-                                                .child(text(META, INK).child(state_word(p.state))),
-                                        ),
-                                )
-                                .child(text(META, INK_3).child(m.role_of(p))),
-                        ),
-                )
-                .child(header_acts),
-        );
+        if picker_open {
+            feed = feed.child(self.co_ai_popover(
+                "co-hdr-ag-pop",
+                &p.cli,
+                false,
+                move |this, id, cx| this.co_set_person_cli(&pid_ai, id, cx),
+                cx,
+            ));
+        }
 
-        // Per-specialist AI engine switcher
-        scroll = scroll.child(
-            card()
-                .gap(px(S2))
-                .child(text(META, INK_3).child(format!("AI ENGINE FOR {}", p.name.to_uppercase())))
-                .child(self.co_ai_strip(
-                    "co-ag-ai",
-                    &p.cli,
-                    move |this, id, cx| this.co_set_person_cli(&pid_ai, id, cx),
-                    cx,
-                )),
-        );
+        if menu_open {
+            feed = feed.child(
+                card()
+                    .p(px(S2))
+                    .flex_row()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(8.0))
+                    .when(p.state == OfficeState::Stopped, |row| {
+                        row.child(button("co-dm-wake", "Wake Teammate", Btn::Primary, true, false).on_click(cx.listener(move |this, _, _, cx| {
+                            let r = this.co_engine(cx, |e, host| e.wake_person(host, &pid_wake));
+                            this.co_result(r, cx);
+                            this.company.room_menu = false;
+                        })))
+                    })
+                    .child(button("co-dm-trace", "Inspect Trace", Btn::Secondary, true, false).on_click(cx.listener(move |this, _, _, cx| {
+                        this.company.right_panel = RightPanel::Trace { person_id: pid_trace.clone() };
+                        this.company.room_menu = false;
+                        cx.notify();
+                    })))
+                    .when_some(seat_idx, |row, idx| {
+                        row.child(button("co-dm-console", "Debug Console", Btn::Secondary, true, false).on_click(cx.listener(move |this, _, window, cx| {
+                            this.company.room_menu = false;
+                            this.co_open_console(idx, window, cx);
+                        })))
+                    }),
+            );
+        }
 
-        // Assigned mission stages
-        if !my_stages.is_empty() {
-            let mut st_box = div().flex().flex_col().gap(px(S2)).child(text(META, INK_3).child("ASSIGNED STAGES"));
-            for (m_title, st) in my_stages {
+        // Assigned mission stage card (compact receipt)
+        for ms in missions.values() {
+            for st in ms.stages.iter().filter(|s| s.assignee_id.as_deref() == Some(p.id.as_str())) {
                 let st_tone = stage_tone(st.status);
-                st_box = st_box.child(
+                let art = st.output_artifact.clone();
+                let floor_dir = m.floors.iter().find(|f| f.id == st.floor).map(|f| f.dir.clone());
+                let title_c = st.title.clone();
+                let author_c = format!("{} · {}", p.name, p.title);
+                let status_c = st.status.label().to_string();
+                feed = feed.child(
                     card()
+                        .p(px(S2))
+                        .bg(c(RAISED))
                         .child(
                             div()
                                 .flex()
                                 .items_center()
                                 .justify_between()
-                                .child(text(ROW, INK).child(st.title.clone()))
+                                .child(text(ROW, INK).child(format!("Stage: {}", st.title)))
                                 .child(text(META, st_tone).child(st.status.label())),
                         )
-                        .child(text(META, INK_3).child(format!("Mission: {m_title}")))
-                        .children(st.output_artifact.as_ref().map(|a| text(META, REVIEW).child(format!("Deliverable: {a}")))),
+                        .child(text(META, INK_3).child(format!("Mission: {}", ms.title)))
+                        .when_some(art, |c_box, path| {
+                            c_box.child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .pt(px(4.0))
+                                    .child(text(META, REVIEW).child(path.clone()))
+                                    .child(button("co-dm-art-ins", "Inspect", Btn::Secondary, true, false).on_click(cx.listener(move |this, _, _, cx| {
+                                        this.company.right_panel = RightPanel::Artifact {
+                                            title: title_c.clone(),
+                                            author: author_c.clone(),
+                                            path: path.clone(),
+                                            floor_dir: floor_dir.clone(),
+                                            verdict: Some(status_c.clone()),
+                                        };
+                                        cx.notify();
+                                    }))),
+                            )
+                        }),
                 );
             }
-            scroll = scroll.child(st_box);
         }
 
-        // Messages & handoffs
-        if !msgs.is_empty() {
-            let mut m_box = div().flex().flex_col().gap(px(S2)).child(text(META, INK_3).child("MESSAGES & HANDOFFS"));
-            for (from, body) in msgs.into_iter().rev().take(10) {
-                m_box = m_box.child(card().child(text(META, HONEY).child(from)).child(text(BODY, INK_2).child(body)));
+        // Direct messages & mission posts from this teammate
+        let dm_notes: Vec<String> = self.company.owner_log.iter().filter(|n| n.target == p.id).map(|n| n.text.clone()).collect();
+        let mut any_msg = false;
+        for note in dm_notes {
+            any_msg = true;
+            feed = feed.child(
+                div()
+                    .flex()
+                    .items_start()
+                    .gap(px(10.0))
+                    .child(div().flex_none().size(px(30.0)).rounded_full().bg(white_at(0.1)).flex().items_center().justify_center().text_size(px(10.5)).font_weight(FontWeight::SEMIBOLD).child("YOU"))
+                    .child(div().flex_1().flex().flex_col().gap(px(2.0)).child(text(ROW, INK).font_weight(FontWeight::SEMIBOLD).child("You")).child(text(BODY, INK).child(note))),
+            );
+        }
+        for ms in missions.values() {
+            for (i, e) in ms.feed.iter().enumerate() {
+                if e.from_id == p.id || e.from_name.eq_ignore_ascii_case(&p.name) {
+                    any_msg = true;
+                    feed = feed.child(self.co_feed_entry(ms, m, i, e, cx));
+                }
             }
-            scroll = scroll.child(m_box);
+        }
+        if !any_msg {
+            feed = feed.child(
+                div()
+                    .flex()
+                    .items_start()
+                    .gap(px(10.0))
+                    .child(self.co_avatar(&p.name, &p.shirt, &p.cli, false, 34.0))
+                    .child(
+                        div()
+                            .flex_1()
+                            .flex()
+                            .flex_col()
+                            .gap(px(4.0))
+                            .child(text(ROW, INK).font_weight(FontWeight::SEMIBOLD).child(p.name.clone()))
+                            .child(text(BODY, INK_2).child(format!("Hi! I am {} ({}), running on {}. Send me a direct note below or coordinate through #team-hq.", p.name, p.title, ai_label(&p.cli)))),
+                    ),
+            );
         }
 
-        // Clean parsed activity (no raw terminal box chrome)
-        scroll = scroll.child(
-            card()
-                .gap(px(S1))
-                .child(text(META, INK_3).child("CURRENT ACTIVITY"))
-                .child(text(BODY, INK_2).child(if clean_lines.is_empty() {
-                    format!("{} is standing by. Send an instruction below or coordinate via the CEO.", p.name)
-                } else {
-                    clean_lines.join("\n")
-                })),
-        );
-
-        scroll.into_any_element()
+        div().flex_1().min_h_0().flex().flex_col().child(header).child(feed).into_any_element()
     }
 
-    /// Clean Quick Solo Room inside Center Stage (no raw terminal takeover).
+    /// Clean Quick Ask (1 Agent) room without raw terminal takeover.
     fn co_solo_room(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
         let seat = &self.fleet.seats[index];
         let status = seat.status(cx);
@@ -913,11 +1668,46 @@ impl Inbox {
         let ai = ai_label(&seat.spec.cli);
         let target_key = format!("solo:{}", seat.spec.id);
         let msgs: Vec<String> = self.company.owner_log.iter().filter(|n| n.target == target_key).map(|n| n.text.clone()).collect();
-        let clean_lines: Vec<String> = seat
-            .terminal
-            .as_ref()
-            .map(|t| clean_agent_output(&t.read(cx).screen_text(), 18))
-            .unwrap_or_default();
+        let clean_lines: Vec<String> = seat.terminal.as_ref().map(|t| clean_agent_output(&t.read(cx).screen_text(), 18)).unwrap_or_default();
+
+        let header = div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(S2))
+            .px(px(S4))
+            .py(px(12.0))
+            .border_b_1()
+            .border_color(line())
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.0))
+                    .min_w_0()
+                    .child(self.mark(&seat.spec.cli, 30.0, 8.0))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .min_w_0()
+                            .child(text(TITLE, INK).truncate().child(title))
+                            .child(text(META, INK_3).child(format!("Quick Ask · {ai} · {}", state_word(state)))),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(button("co-solo-changes", "Changes", Btn::Secondary, true, false).on_click(cx.listener(move |this, _, window, cx| {
+                        this.open_changes(index, window, cx);
+                    })))
+                    .child(button("co-solo-debug", "...", Btn::Secondary, true, false).tooltip(tip("Open Debug Console")).on_click(cx.listener(move |this, _, window, cx| {
+                        this.co_open_console(index, window, cx);
+                    }))),
+            );
 
         let mut scroll = div()
             .id("co-solo-scroll")
@@ -929,227 +1719,28 @@ impl Inbox {
             .flex_col()
             .gap(px(S3));
 
-        scroll = scroll.child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap(px(S2))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(S2))
-                        .child(self.mark(&seat.spec.cli, 34.0, 10.0))
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .child(text(TITLE, INK).truncate().child(title))
-                                .child(text(META, INK_3).child(format!("Quick Solo · {ai} · {}", state_word(state)))),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(S1))
-                        .child(button("co-solo-changes", "Changes", Btn::Secondary, true, false).on_click(cx.listener(move |this, _, window, cx| {
-                            this.open_changes(index, window, cx);
-                        })))
-                        .child(button("co-solo-new", "+ New Solo", Btn::Secondary, true, false).on_click(cx.listener(|this, _, _, cx| {
-                            this.company.center = CenterView::Ceo;
-                            this.company.solo_mode = true;
-                            cx.notify();
-                        })))
-                        .child(
-                            button("co-solo-debug", "Debug Console", Btn::Secondary, true, false)
-                                .tooltip(tip("Optional: open underlying CLI process console"))
-                                .on_click(cx.listener(move |this, _, window, cx| this.co_open_console(index, window, cx))),
-                        ),
-                ),
-        );
-
         for msg in msgs {
             scroll = scroll.child(card().bg(c(HONEY).opacity(0.07)).child(text(META, HONEY).child("You")).child(text(BODY, INK).child(msg)));
         }
 
         scroll = scroll.child(
             card()
-                .gap(px(S1))
+                .gap(px(6.0))
                 .child(
                     div()
                         .flex()
                         .items_center()
                         .gap(px(6.0))
                         .child(div().size(px(7.0)).rounded_full().bg(c(tone)))
-                        .child(text(META, INK_3).child(format!("{} OUTPUT", ai.to_uppercase()))),
+                        .child(text(META, INK_3).child(format!("{ai} activity"))),
                 )
-                .child(text(BODY, INK_2).child(if clean_lines.is_empty() {
-                    "Agent is starting up...".to_string()
-                } else {
-                    clean_lines.join("\n")
-                })),
+                .child(text(BODY, INK_2).child(if clean_lines.is_empty() { "Starting up...".to_string() } else { clean_lines.join("\n") })),
         );
 
-        scroll.into_any_element()
+        div().flex_1().min_h_0().flex().flex_col().child(header).child(scroll).into_any_element()
     }
 
-    fn co_mission_room(&self, ms: &MissionState, m: &OfficeModel, cx: &mut Context<Self>) -> AnyElement {
-        let done = ms.stages.iter().filter(|s| s.status == StageStatus::Done).count();
-        let total = ms.stages.len();
-
-        // Horizontal specialist pipeline strip
-        let mut strip = div().flex().flex_wrap().items_center().gap(px(S2));
-        for (i, st) in ms.stages.iter().enumerate() {
-            if i > 0 {
-                strip = strip.child(text(META, INK_3).child("->"));
-            }
-            strip = strip.child(self.co_stage_pill(st, cx));
-        }
-
-        // Sub-tabs: Team Feed | Deliverables
-        let tab = self.company.mission_tab;
-        let feed_btn = button("co-tab-feed", "Team Feed", if tab == MissionTab::Feed { Btn::Primary } else { Btn::Secondary }, true, false).on_click(cx.listener(|this, _, _, cx| {
-            this.company.mission_tab = MissionTab::Feed;
-            cx.notify();
-        }));
-        let deliv_btn = button("co-tab-deliv", "Deliverables", if tab == MissionTab::Deliverables { Btn::Primary } else { Btn::Secondary }, true, false).on_click(cx.listener(|this, _, _, cx| {
-            this.company.mission_tab = MissionTab::Deliverables;
-            cx.notify();
-        }));
-
-        let content: AnyElement = match tab {
-            MissionTab::Feed => self.co_mission_feed(ms),
-            MissionTab::Deliverables => self.co_mission_deliverables(ms, m, cx),
-        };
-
-        div()
-            .flex_1()
-            .min_h_0()
-            .p(px(S4))
-            .flex()
-            .flex_col()
-            .gap(px(S3))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(S2))
-                    .child(text(TITLE, INK).truncate().child(ms.title.clone()))
-                    .child(text(META, INK_3).child(format!("{done}/{total} stages done"))),
-            )
-            .child(text(BODY, INK_2).child(ms.summary.clone()))
-            .child(strip)
-            .child(div().flex().items_center().gap(px(S2)).child(feed_btn).child(deliv_btn))
-            .child(content)
-            .into_any_element()
-    }
-
-    fn co_stage_pill(&self, st: &MissionStage, cx: &mut Context<Self>) -> AnyElement {
-        let tone = stage_tone(st.status);
-        let who = st.assignee_name.as_deref().unwrap_or(&st.role);
-        let target = st.assignee_id.clone();
-        div()
-            .id(SharedString::from(format!("co-st-{}", st.id)))
-            .flex()
-            .items_center()
-            .gap(px(6.0))
-            .px(px(10.0))
-            .py(px(6.0))
-            .rounded(px(10.0))
-            .bg(c(RAISED))
-            .shadow(vec![ring(c(tone).opacity(0.45))])
-            .when(target.is_some(), |d| {
-                let pid = target.clone().unwrap_or_default();
-                d.cursor_pointer().hover(|h| h.bg(c(OVER))).on_click(cx.listener(move |this, _, _, cx| {
-                    this.company.center = CenterView::Agent(pid.clone());
-                    this.company.solo_mode = false;
-                    cx.notify();
-                }))
-            })
-            .child(div().size(px(8.0)).rounded_full().bg(c(tone)))
-            .child(text(ROW, INK).child(st.title.clone()))
-            .child(text(META, INK_3).child(format!("{who} · {}", st.status.label())))
-            .into_any_element()
-    }
-
-    fn co_mission_feed(&self, ms: &MissionState) -> AnyElement {
-        let mut list = div().id("co-feed-scroll").flex_1().min_h_0().overflow_y_scroll().flex().flex_col().gap(px(S2));
-        if ms.feed.is_empty() {
-            list = list.child(text(BODY, INK_3).child("No team messages yet."));
-        } else {
-            for e in ms.feed.iter().rev() {
-                let badge = match e.kind.as_str() {
-                    "handoff" => (WORK, "Handoff"),
-                    "verdict" => (REVIEW, "QA Verdict"),
-                    "ceo" => (HONEY, "CEO"),
-                    _ => (INK_3, "Team"),
-                };
-                let mut item = card()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(S2))
-                            .child(text(ROW, INK).child(e.from_name.clone()))
-                            .child(text(META, badge.0).child(badge.1))
-                            .children(e.stage.as_ref().map(|s| text(META, INK_3).child(format!("#{s}")))),
-                    )
-                    .child(text(BODY, INK_2).child(e.text.clone()));
-                if let Some(art) = &e.artifact {
-                    item = item.child(text(META, REVIEW).child(format!("Artifact: {art}")));
-                }
-                list = list.child(item);
-            }
-        }
-        list.into_any_element()
-    }
-
-    fn co_mission_deliverables(&self, ms: &MissionState, m: &OfficeModel, cx: &mut Context<Self>) -> AnyElement {
-        let items: Vec<(String, String, Option<String>)> = ms
-            .stages
-            .iter()
-            .filter_map(|s| {
-                let art = s.output_artifact.clone()?;
-                let floor_dir = m.floors.iter().find(|f| f.id == s.floor).map(|f| f.dir.clone());
-                Some((s.title.clone(), art, floor_dir))
-            })
-            .collect();
-        if items.is_empty() {
-            return div().flex_1().min_h_0().child(text(BODY, INK_3).child("No deliverables declared for this mission yet.")).into_any_element();
-        }
-        let mut list = div().flex().flex_col().gap(px(S2));
-        for (idx, (title, art, floor_dir)) in items.into_iter().enumerate() {
-            let full = floor_dir.map(|d| std::path::Path::new(&d).join(&art));
-            let exists = full.as_ref().is_some_and(|p| p.exists());
-            let selected = self.company.selected_artifact.as_deref() == Some(art.as_str());
-            let art_click = art.clone();
-            let mut row = card()
-                .id(SharedString::from(format!("co-art-{idx}")))
-                .cursor_pointer()
-                .hover(|h| h.bg(c(OVER)))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.company.selected_artifact = Some(art_click.clone());
-                    cx.notify();
-                }))
-                .child(div().flex().justify_between().child(text(ROW, INK).child(title)).child(text(META, if exists { WORK } else { INK_3 }).child(if exists { "Ready" } else { "Pending" })))
-                .child(text(META, INK_2).child(art));
-            if selected
-                && let Some(p) = full
-                && let Ok(raw) = std::fs::read_to_string(&p)
-            {
-                let snippet: String = raw.chars().take(1800).collect();
-                row = row.child(div().mt(px(S2)).p(px(S2)).rounded(px(8.0)).bg(c(GROUND)).child(text(META, INK_2).child(snippet)));
-            }
-            list = list.child(row);
-        }
-        div().id("co-deliv-scroll").flex_1().min_h_0().overflow_y_scroll().child(list).into_any_element()
-    }
-
-    /// Unified Composer at the foot of Center Stage: always exposes AI Engine selection
-    /// for both Team (CEO / Specialist) and Quick Solo (1 Agent) modes.
+    /// Clean Slack-style Unified Composer: compact mode pill + compact AI dropdown popover (zero button wall).
     fn co_unified_composer(&self, m: &OfficeModel, compact: bool, cx: &mut Context<Self>) -> Option<Div> {
         let ask = self.company.ask.as_ref()?;
         let solo = self.company.solo_mode;
@@ -1165,38 +1756,41 @@ impl Inbox {
             m.founder.as_ref().map(|f| f.cli.clone()).unwrap_or_else(|| self.co_preferred_cli())
         };
 
-        let ai_strip = if solo {
-            self.co_ai_strip(
-                "co-cmp-solo-ai",
-                &active_cli,
-                |this, id, cx| {
-                    this.company.solo_cli = id.to_string();
-                    this.prefs.default_cli = id.to_string();
-                    this.prefs.save();
-                    cx.notify();
-                },
-                cx,
-            )
-        } else if let Some(p) = active_agent {
-            let pid = p.id.clone();
-            self.co_ai_strip(
-                "co-cmp-ag-ai",
-                &active_cli,
-                move |this, id, cx| this.co_set_person_cli(&pid, id, cx),
-                cx,
-            )
-        } else {
-            self.co_ai_strip(
-                "co-cmp-ceo-ai",
-                &active_cli,
-                |this, id, cx| this.co_set_person_cli(FOUNDER_ID, id, cx),
-                cx,
-            )
-        };
+        let cmp_picker_open = self.company.ai_picker.as_deref() == Some("composer");
+        let popover = cmp_picker_open.then(|| {
+            if solo {
+                self.co_ai_popover(
+                    "co-cmp-pop",
+                    &active_cli,
+                    false,
+                    |this, id, _| {
+                        this.company.solo_cli = id.to_string();
+                        this.prefs.default_cli = id.to_string();
+                        this.prefs.save();
+                    },
+                    cx,
+                )
+            } else if let Some(p) = active_agent {
+                let pid = p.id.clone();
+                self.co_ai_popover("co-cmp-pop", &active_cli, false, move |this, id, cx| this.co_set_person_cli(&pid, id, cx), cx)
+            } else {
+                self.co_ai_popover("co-cmp-pop", &active_cli, true, |this, id, cx| this.co_set_person_cli(FOUNDER_ID, id, cx), cx)
+            }
+        });
 
-        let mode_bar = div()
+        let typed = ask.read(cx).value().trim().to_string();
+        let send_label: String = if solo {
+            if matches!(self.company.center, CenterView::Solo(_)) { "Send".into() } else { "Ask 1 Agent".into() }
+        } else if let Some(p) = active_agent {
+            format!("Message {}", p.name)
+        } else {
+            "Send".into()
+        };
+        let primary = !typed.is_empty() && (solo || active_agent.is_some() || m.needs.is_empty());
+        let error = self.company.box_failure.clone().map(|e| div().px(px(S3)).py(px(S2)).rounded(px(R_CONTROL)).bg(danger_soft()).child(text(BODY, DANGER).child(e)));
+
+        let bottom_bar = div()
             .flex()
-            .flex_wrap()
             .items_center()
             .justify_between()
             .gap(px(S2))
@@ -1204,47 +1798,25 @@ impl Inbox {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(S1))
-                    .child(button("co-mode-ceo", "Message CEO (Team)", if !solo && active_agent.is_none() { Btn::Primary } else { Btn::Secondary }, true, false).on_click(cx.listener(|this, _, _, cx| {
+                    .gap(px(6.0))
+                    .child(button("co-mode-team", if let Some(p) = active_agent { format!("DM: {}", p.name) } else { "#team-hq (CEO)".into() }, if !solo { Btn::Primary } else { Btn::Secondary }, true, false).on_click(cx.listener(|this, _, _, cx| {
                         this.company.solo_mode = false;
-                        if matches!(this.company.center, CenterView::Agent(_) | CenterView::Solo(_)) {
-                            this.company.center = CenterView::Ceo;
-                        }
                         cx.notify();
                     })))
-                    .when_some(active_agent, |row, p| {
-                        row.child(button("co-mode-direct", format!("Direct: {}", p.name), Btn::Primary, true, false))
-                    })
-                    .child(button("co-mode-solo", "1 Agent (Quick Solo)", if solo { Btn::Primary } else { Btn::Secondary }, true, false).on_click(cx.listener(|this, _, _, cx| {
+                    .child(button("co-mode-solo", "1 Agent", if solo { Btn::Primary } else { Btn::Secondary }, true, false).on_click(cx.listener(|this, _, _, cx| {
                         this.company.solo_mode = true;
                         cx.notify();
-                    }))),
+                    })))
+                    .child(self.co_ai_pill("co-cmp-ai", "composer", &active_cli, cx)),
             )
-            .child(ai_strip);
-
-        let typed = ask.read(cx).value().trim().to_string();
-        let send_label: String = if solo {
-            if matches!(self.company.center, CenterView::Solo(_)) {
-                "Send to Solo Agent".into()
-            } else {
-                SEND_SOLO.into()
-            }
-        } else if let Some(p) = active_agent {
-            format!("Send to {}", p.name)
-        } else {
-            SEND.into()
-        };
-        let primary = !typed.is_empty() && (solo || active_agent.is_some() || m.needs.is_empty());
-        let send = button("co-send", send_label, if primary { Btn::Primary } else { Btn::Secondary }, false, false)
-            .on_click(cx.listener(|this, _, window, cx| this.co_submit_composer(window, cx)));
-        let foot = div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap(px(S2))
-            .when(!compact, |f| f.child(text(META, INK_3).child(SEND_HINT)))
-            .child(send);
-        let error = self.company.box_failure.clone().map(|e| div().px(px(S3)).py(px(S2)).rounded(px(R_CONTROL)).bg(danger_soft()).child(text(BODY, DANGER).child(e)));
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .when(!compact, |f| f.child(text(META, INK_3).child("Enter to send")))
+                    .child(button("co-send", send_label, if primary { Btn::Primary } else { Btn::Secondary }, false, false).on_click(cx.listener(|this, _, window, cx| this.co_submit_composer(window, cx)))),
+            );
 
         Some(
             div()
@@ -1252,26 +1824,211 @@ impl Inbox {
                 .p(px(S3))
                 .border_t_1()
                 .border_color(line())
-                .bg(c(RAISED).opacity(0.6))
+                .bg(c(RAISED).opacity(0.55))
                 .flex()
                 .flex_col()
                 .gap(px(S2))
-                .child(mode_bar)
+                .children(popover)
                 .child(field().child(Textarea::new(ask).appearance(false).with_size(px(LEAD.0 / 0.875))))
-                .child(foot)
+                .child(bottom_bar)
                 .children(error),
         )
+    }
+
+    /// Dual-surface Right Column Inspector (Devin + Factory + Atoms pattern).
+    /// Renders an Artifact Preview (with author attribution) or a Teammate Live Trace.
+    pub(super) fn co_inspector(&self, m: &OfficeModel, cx: &mut Context<Self>) -> AnyElement {
+        match &self.company.right_panel {
+            RightPanel::Decisions => div().into_any_element(),
+            RightPanel::Artifact { title, author, path, floor_dir, verdict } => {
+                let full = floor_dir.as_ref().map(|d| std::path::Path::new(d).join(path));
+                let body = full
+                    .as_ref()
+                    .and_then(|p| std::fs::read_to_string(p).ok())
+                    .map(|raw| raw.chars().take(4000).collect::<String>())
+                    .unwrap_or_else(|| "Deliverable file has not been written yet.".into());
+                div()
+                    .id("co-ins-art-scroll")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .p(px(S4))
+                    .flex()
+                    .flex_col()
+                    .gap(px(S3))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(text(TITLE, INK).truncate().child(title.clone()))
+                            .child(button("co-ins-close", "Close", Btn::Secondary, true, false).on_click(cx.listener(|this, _, _, cx| {
+                                this.company.right_panel = RightPanel::Decisions;
+                                cx.notify();
+                            }))),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(4.0))
+                            .child(text(META, HONEY).child(format!("Authored by {author}")))
+                            .child(text(META, INK_3).child(path.clone()))
+                            .children(verdict.as_ref().map(|v| div().px(px(8.0)).py(px(3.0)).rounded(px(6.0)).bg(c(REVIEW).opacity(0.14)).child(text(META, REVIEW).child(v.clone())))),
+                    )
+                    .child(div().p(px(S3)).rounded(px(10.0)).bg(c(GROUND)).child(text(META, INK_2).child(body)))
+                    .into_any_element()
+            }
+            RightPanel::Trace { person_id } => {
+                let p = m.person(person_id);
+                let name = p.map(|x| if x.rank == Rank::Founder { "CEO".into() } else { x.name.clone() }).unwrap_or_else(|| person_id.clone());
+                let role = p.map(|x| x.title.clone()).unwrap_or_else(|| "Teammate".into());
+                let cli = p.map(|x| x.cli.clone()).unwrap_or_else(|| "claude".into());
+                let seat_idx = self.co_seat(person_id);
+                let lines: Vec<String> = seat_idx
+                    .and_then(|i| self.fleet.seats[i].terminal.as_ref())
+                    .map(|t| clean_agent_output(&t.read(cx).screen_text(), 28))
+                    .unwrap_or_default();
+                div()
+                    .id("co-ins-tr-scroll")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .p(px(S4))
+                    .flex()
+                    .flex_col()
+                    .gap(px(S3))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(text(TITLE, INK).truncate().child(format!("{name} Trace")))
+                            .child(button("co-tr-close", "Close", Btn::Secondary, true, false).on_click(cx.listener(|this, _, _, cx| {
+                                this.company.right_panel = RightPanel::Decisions;
+                                cx.notify();
+                            }))),
+                    )
+                    .child(text(META, INK_3).child(format!("{role} · {}", ai_label(&cli))))
+                    .child(
+                        div()
+                            .p(px(S3))
+                            .rounded(px(10.0))
+                            .bg(c(GROUND))
+                            .child(text(META, INK_2).child(if lines.is_empty() { "No live trace output yet.".into() } else { lines.join("\n") })),
+                    )
+                    .when_some(seat_idx, |col_d, idx| {
+                        col_d.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(S2))
+                                .child(button("co-tr-diff", "View Changes", Btn::Secondary, true, false).on_click(cx.listener(move |this, _, window, cx| {
+                                    this.open_changes(idx, window, cx);
+                                })))
+                                .child(button("co-tr-raw", "Open Raw Console", Btn::Secondary, true, false).on_click(cx.listener(move |this, _, window, cx| {
+                                    this.co_open_console(idx, window, cx);
+                                }))),
+                        )
+                    })
+                    .into_any_element()
+            }
+        }
+    }
+
+    /// Shared Team Brain tab (Sintra Brain AI + Cursor/Claude Rules pattern):
+    /// one company-wide knowledge base automatically injected into the CEO and every specialist.
+    pub(super) fn co_brain(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        if self.company.brain_input.is_none() {
+            let initial = self.company.engine.as_ref().map(|e| e.team_brain()).unwrap_or_default();
+            let input = cx.new(|cx| {
+                TextareaState::new(window, cx)
+                    .auto_grow(14, 28)
+                    .placeholder("Write shared product context, design standards, brand voice, and engineering rules here.\nEvery specialist and the CEO automatically inherits this Team Brain.")
+                    .default_value(initial)
+            });
+            self.company.brain_input = Some(input);
+            self.company.brain_loaded = true;
+        } else if !self.company.brain_loaded
+            && let Some(e) = &self.company.engine
+            && let Some(input) = self.company.brain_input.clone()
+        {
+            let loaded = e.team_brain();
+            input.update(cx, |i, cx| i.set_value(loaded, window, cx));
+            self.company.brain_loaded = true;
+        }
+
+        let Some(input) = self.company.brain_input.clone() else {
+            return div().into_any_element();
+        };
+        let status = self.company.brain_status.clone();
+        let tpl_input = input.clone();
+
+        div()
+            .id("co-brain-scroll")
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .mb(px(DOCK_H))
+            .mx(px(S4))
+            .p(px(S4))
+            .rounded(px(R_PANEL))
+            .bg(c(PANEL))
+            .shadow(vec![ring(line())])
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap(px(S3))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(S2))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .child(text(PAGE, INK).child("Team Brain"))
+                            .child(text(BODY, INK_3).child("One shared source of truth automatically read by your CEO and every specialist.")),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(S2))
+                            .child(button("co-brain-tpl", "Insert Template", Btn::Secondary, false, false).on_click(cx.listener(move |_, _, window, cx| {
+                                let tpl = "# Product & Audience\n- What we are building:\n- Target users:\n\n# Brand & UI Standards\n- Visual aesthetic:\n- Tone of voice:\n\n# Engineering & QA Rules\n- Tech stack:\n- Must pass before handoff:\n";
+                                tpl_input.update(cx, |i, cx| i.set_value(tpl.to_string(), window, cx));
+                                cx.notify();
+                            })))
+                            .child(button("co-brain-save", "Save & Sync to Team", Btn::Primary, false, false).on_click(cx.listener(|this, _, _, cx| this.co_save_brain(cx)))),
+                    ),
+            )
+            .children(status.map(|s| div().px(px(S3)).py(px(S2)).rounded(px(R_CONTROL)).bg(c(WORK).opacity(0.14)).child(text(BODY, WORK).child(s))))
+            .child(field().child(Textarea::new(&input).appearance(false).with_size(px(13.5 / 0.875))))
+            .into_any_element()
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::clean_agent_output;
+    use super::{channel_slug, clean_agent_output, parse_hex_color, person_initials};
 
     #[test]
     fn clean_agent_output_strips_terminal_chrome_and_keeps_messages() {
         let raw = "────────────────────────\n│ Working on design spec │\n╰──────────────────────╯\n> \n? for shortcuts\nDrafted docs/ui-spec.md\n";
         let out = clean_agent_output(raw, 10);
         assert_eq!(out, vec!["Working on design spec", "Drafted docs/ui-spec.md"]);
+    }
+
+    #[test]
+    fn avatar_helpers_format_initials_hex_and_channel_slugs() {
+        assert_eq!(person_initials("Founder", true), "CE");
+        assert_eq!(person_initials("Ana", false), "AN");
+        assert_eq!(person_initials("Mia Tran", false), "MT");
+        assert_eq!(parse_hex_color("#5fd08a", 0), 0x5fd08a);
+        assert_eq!(parse_hex_color("invalid", 0x123456), 0x123456);
+        assert_eq!(channel_slug("Build Landing Page v2!"), "build-landing-page-v2");
     }
 }

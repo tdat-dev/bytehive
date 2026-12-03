@@ -548,6 +548,78 @@ impl Engine {
         Ok(person.id)
     }
 
+    /// Hires a preset squad of specialist roles in one step, skipping roles already on the floor.
+    pub fn hire_squad(&mut self, host: &mut dyn Host, role_ids: &[&str], cli: &str) -> Result<Vec<String>, String> {
+        self.running()?;
+        self.sync_floors(host);
+        let preset = crate::presets::preset(cli).ok_or_else(|| format!("Unknown AI engine: {cli}"))?;
+        let chosen = preset.id.to_string();
+        let seats = host.seat_names();
+        let hired = {
+            let Some(s) = &mut self.state else { return Err("Company not loaded.".into()) };
+            let floor_id = s
+                .company
+                .floors
+                .first()
+                .map(|f| f.id.clone())
+                .ok_or_else(|| "Connect a project folder first before assembling a squad.".to_string())?;
+            let mut added = Vec::new();
+            for &role_id in role_ids {
+                if s.company.people.iter().any(|p| p.role == role_id && p.floor.as_deref() == Some(&floor_id)) {
+                    continue;
+                }
+                let Some(role) = s.roles.iter().find(|r| r.id == role_id).cloned() else { continue };
+                if role.rank == super::types::Rank::Founder {
+                    continue;
+                }
+                let taken: Vec<String> = s.company.people.iter().map(|p| p.name.clone()).chain(seats.iter().cloned()).collect();
+                let name = owner::name_for_new(&role.title, &taken);
+                let id = format!("p{}", crate::board::uid(""));
+                let person = super::types::Person {
+                    id: id.clone(),
+                    name,
+                    role: role.id.clone(),
+                    rank: role.rank.clone(),
+                    floor: Some(floor_id.clone()),
+                    boss: Some(super::types::FOUNDER_ID.into()),
+                    cli: chosen.clone(),
+                    look: role.look.clone(),
+                    session: None,
+                    worktree: None,
+                    branch: None,
+                    extra: serde_json::Map::new(),
+                };
+                s.company.people.push(person.clone());
+                added.push(person);
+            }
+            if !added.is_empty() {
+                store::save_company(&self.root, &s.company).map_err(|e| format!("{e:#}"))?;
+            }
+            added
+        };
+        if !hired.is_empty() {
+            self.refresh_files(host, &hired, false);
+            self.changed();
+        }
+        Ok(hired.into_iter().map(|p| p.id).collect())
+    }
+
+    /// Reads the shared Team Brain markdown file (product context, conventions, rules).
+    pub fn team_brain(&self) -> String {
+        std::fs::read_to_string(self.root.join(super::launch::TEAM_BRAIN_FILE)).unwrap_or_default()
+    }
+
+    /// Saves the shared Team Brain markdown file and refreshes every teammate's prompt.
+    pub fn save_team_brain(&mut self, host: &mut dyn Host, content: &str) -> Result<(), String> {
+        self.running()?;
+        let path = self.root.join(super::launch::TEAM_BRAIN_FILE);
+        super::roles::write_new(&path, content).map_err(|e| format!("Team Brain could not be saved: {e}"))?;
+        let people = self.state.as_ref().map(|s| s.company.people.clone()).unwrap_or_default();
+        self.refresh_files(host, &people, false);
+        self.changed();
+        Ok(())
+    }
+
     pub fn view(&self) -> CompanyView {
         let alerts = self.alerts();
         let mut job_cards: BTreeMap<String, JobCards> = BTreeMap::new();

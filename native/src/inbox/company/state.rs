@@ -15,14 +15,26 @@ pub(in crate::inbox) enum TeamTab {
     #[default]
     Workspace,
     Studio,
+    Brain,
     Office3d,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(in crate::inbox) enum MissionTab {
+/// Dual-surface Right Rail mode (Linear/Devin pattern):
+/// Executive Decisions by default, or slide-in Artifact/Trace Inspector when clicking a handoff card.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(in crate::inbox) enum RightPanel {
     #[default]
-    Feed,
-    Deliverables,
+    Decisions,
+    Artifact {
+        title: String,
+        author: String,
+        path: String,
+        floor_dir: Option<String>,
+        verdict: Option<String>,
+    },
+    Trace {
+        person_id: String,
+    },
 }
 
 /// What the Center Stage of the Team Agents Workspace is currently showing.
@@ -54,10 +66,6 @@ pub(in crate::inbox) struct CompanyUi {
     pub center: CenterView,
     /// Currently selected Mission/Job id in the Workspace center stage.
     pub selected_mission: Option<String>,
-    /// Center stage tab inside a Mission Room: Team Feed or Deliverables.
-    pub mission_tab: MissionTab,
-    /// Selected artifact path in Deliverables preview.
-    pub selected_artifact: Option<String>,
     /// Unified composer mode: false = Team (CEO / direct specialist), true = Quick Solo (1 Agent).
     pub solo_mode: bool,
     /// Selected CLI when launching a Quick Solo agent.
@@ -72,6 +80,18 @@ pub(in crate::inbox) struct CompanyUi {
     pub owner_log: Vec<OwnerNote>,
     /// Opt-in debug console drawer inside an Agent or Solo room (always off by default).
     pub inspect_console: bool,
+    /// Active AI engine popover target ("ceo", "solo", "hire", or a specialist person id).
+    pub ai_picker: Option<String>,
+    /// Subtle overflow "..." menu in the room header (Wake, Trace, Debug Console).
+    pub room_menu: bool,
+    /// Dual-surface right rail: Decisions vs Artifact/Trace Inspector.
+    pub right_panel: RightPanel,
+    /// Expanded collapsible receipt/trace cards in the conversation feed.
+    pub expanded_traces: HashSet<String>,
+    /// Shared Team Brain editor state.
+    pub brain_input: Option<Entity<TextareaState>>,
+    pub brain_loaded: bool,
+    pub brain_status: Option<String>,
     /// Team Studio editor state.
     pub studio: Option<super::studio::StudioState>,
     /// The person whose desk is on the stage, for the crumb back.
@@ -178,7 +198,8 @@ impl Inbox {
     /// office one level up. The page itself stays.
     pub(in crate::inbox) fn company_escape(&mut self, cx: &mut Context<Self>) -> bool {
         let co = &mut self.company;
-        let done = co.confirm.take().is_some() || co.menu.take().is_some();
+        let closed_ui = co.ai_picker.take().is_some() || std::mem::take(&mut co.room_menu);
+        let done = closed_ui || co.confirm.take().is_some() || co.menu.take().is_some();
         if done {
             cx.notify();
         }
@@ -326,10 +347,53 @@ impl Inbox {
         match res {
             Some(Ok(pid)) => {
                 self.company.adding_specialist = false;
+                self.company.ai_picker = None;
                 self.company.center = CenterView::Agent(pid);
                 self.company.inspect_console = false;
                 self.company.failure = None;
                 self.toast(format!("Added {role_id} specialist to your team."), cx);
+            }
+            Some(Err(why)) => {
+                self.company.failure = Some(why);
+                self.company.failed_at = now_ms();
+            }
+            None => {}
+        }
+        cx.notify();
+    }
+
+    /// Hires a full preset squad (Product, Engineering, or Growth) in 1 click.
+    pub(super) fn co_hire_squad(&mut self, squad_name: &str, role_ids: &[&str], cli: &str, cx: &mut Context<Self>) {
+        let res = self.co_engine(cx, |e, host| e.hire_squad(host, role_ids, cli));
+        match res {
+            Some(Ok(ids)) => {
+                self.company.adding_specialist = false;
+                self.company.ai_picker = None;
+                self.company.failure = None;
+                if ids.is_empty() {
+                    self.toast(format!("{squad_name} roles are already on your team."), cx);
+                } else {
+                    self.toast(format!("Assembled {squad_name} ({} specialists).", ids.len()), cx);
+                }
+            }
+            Some(Err(why)) => {
+                self.company.failure = Some(why);
+                self.company.failed_at = now_ms();
+            }
+            None => {}
+        }
+        cx.notify();
+    }
+
+    /// Saves the shared Team Brain markdown file and refreshes every teammate's instructions.
+    pub(super) fn co_save_brain(&mut self, cx: &mut Context<Self>) {
+        let Some(input) = self.company.brain_input.clone() else { return };
+        let text = input.read(cx).value().to_string();
+        let res = self.co_engine(cx, |e, host| e.save_team_brain(host, &text));
+        match res {
+            Some(Ok(())) => {
+                self.company.brain_status = Some("Team Brain saved and synced to every teammate.".into());
+                self.toast("Team Brain updated across your team.", cx);
             }
             Some(Err(why)) => {
                 self.company.failure = Some(why);
@@ -359,9 +423,31 @@ impl Inbox {
         }
         if let CenterView::Agent(pid) = self.company.center.clone() {
             self.co_message_person(&pid, window, cx);
-        } else {
-            self.co_give(window, cx);
+            return;
         }
+        // Slack-style @mention routing right inside #team-hq or #mission:
+        // "@Ana check the header spacing" routes directly to Ana while logging cleanly.
+        if let Some(ask) = self.company.ask.clone() {
+            let raw = ask.read(cx).value().trim().to_string();
+            if let Some(rest) = raw.strip_prefix('@') {
+                let target_word = rest.split_whitespace().next().unwrap_or("");
+                let matched = self
+                    .company
+                    .engine
+                    .as_ref()
+                    .and_then(|e| e.view().company)
+                    .and_then(|c| {
+                        c.people
+                            .into_iter()
+                            .find(|p| p.id != FOUNDER_ID && (p.name.eq_ignore_ascii_case(target_word) || p.role.eq_ignore_ascii_case(target_word)))
+                    });
+                if let Some(person) = matched {
+                    self.co_message_person(&person.id, window, cx);
+                    return;
+                }
+            }
+        }
+        self.co_give(window, cx);
     }
 
     /// Sends a direct message to a specialist without leaving the Team Workspace.

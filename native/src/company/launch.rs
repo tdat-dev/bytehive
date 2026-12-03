@@ -310,9 +310,19 @@ fn person_dir(root: &Path, person: &Person) -> PathBuf {
     root.join("people").join(&person.id)
 }
 
+pub const TEAM_BRAIN_FILE: &str = "team-brain.md";
+
 fn write_prompt(root: &Path, p: &Person, role: &RoleDef, c: &Company) -> io::Result<PathBuf> {
     let path = person_dir(root, p).join("prompt.md");
-    write_new(&path, &compose_prompt(p, role, c))?;
+    let mut prompt = compose_prompt(p, role, c);
+    if let Ok(brain) = std::fs::read_to_string(root.join(TEAM_BRAIN_FILE)) {
+        let brain = brain.trim();
+        if !brain.is_empty() {
+            prompt.push_str("\n\nShared Team Brain (company-wide product context, conventions, and rules):\n");
+            prompt.push_str(brain);
+        }
+    }
+    write_new(&path, &prompt)?;
     Ok(path)
 }
 

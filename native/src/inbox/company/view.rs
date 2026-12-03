@@ -5,7 +5,7 @@
 //! as one.
 
 use super::look::*;
-use super::state::TeamTab;
+use super::state::{RightPanel, TeamTab};
 use super::*;
 
 /// How much of the job box's reach the picture moves over for (shell.ts JOB_BOX_SHARE).
@@ -68,33 +68,55 @@ impl Inbox {
 
         let main_row: AnyElement = match tab {
             TeamTab::Studio => self.co_studio(roles, window, cx),
+            TeamTab::Brain => self.co_brain(window, cx),
             TeamTab::Workspace => {
                 let panel = || div().flex().flex_col().min_h_0().mb(px(DOCK_H)).rounded(px(R_PANEL)).bg(c(PANEL)).shadow(vec![ring(line())]).overflow_hidden();
                 let left_and_center: AnyElement = match &snap.model {
                     Some(m) => self.co_workspace(m, &missions, &roles, compact, cx),
                     None => panel().flex_1().min_w_0().ml(px(16.0)).child(text(BODY, INK_2).p(px(S4)).child(snap.note.clone().unwrap_or_else(|| words::STARTING.into()))).into_any_element(),
                 };
-                let mut side = panel().flex_none().w(px(rail_w)).mx(px(16.0));
-                let rail = self.co_rail(&snap, compact, cx).p(px(S4)).flex_1().min_h_0();
-                if compact {
-                    let below = self.co_rail_below(cx);
-                    side = side
-                        .child(
-                            div()
-                                .id("co-rail-scroll")
-                                .flex_1()
-                                .min_h_0()
-                                .overflow_y_scroll()
-                                .track_scroll(&self.company.rail_scroll)
-                                .on_scroll(cx.listener(|_, _, window, cx| {
-                                    cx.notify();
-                                    cx.on_next_frame(window, |_, _, cx| cx.notify());
-                                }))
-                                .child(rail),
-                        )
-                        .children(below);
+                let inspecting = !matches!(self.company.right_panel, RightPanel::Decisions);
+                let right_tabs = div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap(px(4.0))
+                    .px(px(S3))
+                    .py(px(10.0))
+                    .border_b_1()
+                    .border_color(line())
+                    .child(button("co-rt-dec", if needs > 0 { format!("Decisions ({needs})") } else { "Decisions".into() }, if !inspecting { Btn::Primary } else { Btn::Secondary }, true, false).on_click(cx.listener(|this, _, _, cx| {
+                        this.company.right_panel = RightPanel::Decisions;
+                        cx.notify();
+                    })))
+                    .when(inspecting, |row| row.child(button("co-rt-ins", "Inspector", Btn::Primary, true, false)));
+                let mut side = panel().flex_none().w(px(rail_w)).mx(px(16.0)).child(right_tabs);
+                if inspecting
+                    && let Some(m) = &snap.model
+                {
+                    side = side.child(self.co_inspector(m, cx));
                 } else {
-                    side = side.child(rail.overflow_hidden());
+                    let rail = self.co_rail(&snap, compact, cx).p(px(S4)).flex_1().min_h_0();
+                    if compact {
+                        let below = self.co_rail_below(cx);
+                        side = side
+                            .child(
+                                div()
+                                    .id("co-rail-scroll")
+                                    .flex_1()
+                                    .min_h_0()
+                                    .overflow_y_scroll()
+                                    .track_scroll(&self.company.rail_scroll)
+                                    .on_scroll(cx.listener(|_, _, window, cx| {
+                                        cx.notify();
+                                        cx.on_next_frame(window, |_, _, cx| cx.notify());
+                                    }))
+                                    .child(rail),
+                            )
+                            .children(below);
+                    } else {
+                        side = side.child(rail.overflow_hidden());
+                    }
                 }
                 div().flex().flex_1().min_h_0().child(left_and_center).child(side).into_any_element()
             }
@@ -278,6 +300,7 @@ impl Inbox {
                     .shadow(vec![ring(line())])
                     .child(tab_pill("co-tab-ws", "Workspace", TeamTab::Workspace))
                     .child(tab_pill("co-tab-studio", "Team Studio", TeamTab::Studio))
+                    .child(tab_pill("co-tab-brain", "Team Brain", TeamTab::Brain))
                     .child(tab_pill("co-tab-3d", "Office 3D", TeamTab::Office3d)),
             )
             .child(div().absolute().top_0().right_0().child(chrome::window_buttons()))

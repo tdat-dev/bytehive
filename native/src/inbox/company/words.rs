@@ -18,7 +18,6 @@ pub(super) fn resume_title(job: &str) -> String {
 pub(super) const STARTING: &str = "Starting...";
 pub(super) const GIVE_JOB: &str = "Message the CEO";
 pub(super) const SEND: &str = "Send to CEO";
-pub(super) const SEND_SOLO: &str = "Run 1 Agent";
 pub(super) const SEND_HINT: &str = "Enter sends. Shift+Enter starts a new line.";
 pub(super) const WHY_LABEL: &str = "Why send it back?";
 pub(super) const WHY_HINT: &str = "For example: fewer hires, skip marketing for now";

@@ -113,9 +113,12 @@ impl Fake {
             roles: vec![
                 role("founder", Rank::Founder),
                 role("lead", Rank::Lead),
+                role("researcher", Rank::Staff),
                 role("developer", Rank::Staff),
                 role("designer", Rank::Staff),
+                role("qa", Rank::Staff),
                 role("marketing", Rank::Staff),
+                role("copywriter", Rank::Staff),
             ],
             roles_fail: None,
             files: Vec::new(),

@@ -380,3 +380,17 @@ fn switches_ceo_and_team_ai_and_hires_specialist_directly() {
     assert!(t.e.state().unwrap().company.people.iter().all(|p| p.cli == "opencode"));
     assert!(t.e.state().unwrap().roles.iter().all(|r| r.cli == "opencode"));
 }
+
+#[test]
+fn hires_a_squad_in_one_click_and_persists_shared_team_brain() {
+    let mut t = T::new();
+    t.e.connect_project(&mut t.host, A).unwrap();
+    let ids = t.e.hire_squad(&mut t.host, &["researcher", "designer", "developer", "qa"], "codex").unwrap();
+    assert_eq!(ids.len(), 4);
+    // Calling again skips roles already on the floor.
+    let again = t.e.hire_squad(&mut t.host, &["researcher", "designer"], "codex").unwrap();
+    assert!(again.is_empty());
+
+    t.e.save_team_brain(&mut t.host, "Brand voice: crisp, dark theme, zero fluff.").unwrap();
+    assert!(t.e.team_brain().contains("Brand voice"));
+}
