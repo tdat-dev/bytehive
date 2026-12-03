@@ -77,8 +77,10 @@ fn a_person_seat_whose_launch_fails_does_not_start_on_the_laws() {
 fn a_person_on_codex_runs_role_pack_and_unsupported_cli_starts_as_plain_seat() {
     let codex_got = run_extras_with(&person("codex"), "codex", |_| Ok(company_launch())).unwrap();
     assert_eq!(codex_got, company_launch());
-    let plain_got = run_extras_with(&person("aider"), "aider", |_| panic!("aider has no Role Pack launch"));
-    assert_eq!(plain_got, run_extras(&spec("aider", None), "aider"));
+    let agy_got = run_extras_with(&person("agy"), "agy", |_| Ok(company_launch())).unwrap();
+    assert_eq!(agy_got, company_launch());
+    let plain_got = run_extras_with(&person("custom-ai"), "custom-ai", |_| panic!("custom-ai has no Role Pack launch"));
+    assert_eq!(plain_got, run_extras(&spec("custom-ai", None), "custom-ai"));
 }
 
 #[test]

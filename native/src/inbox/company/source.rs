@@ -37,7 +37,7 @@ impl Inbox {
 
     /// Run `f` on the engine with the fleet as its host, then carry out what it
     /// handed back. None while there is no engine.
-    pub(super) fn co_engine<R>(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut Engine, &mut dyn Host) -> R) -> Option<R> {
+    pub(in crate::inbox) fn co_engine<R>(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut Engine, &mut dyn Host) -> R) -> Option<R> {
         let (projects, active) = self.co_projects();
         let Inbox { company, fleet, .. } = self;
         let engine = company.engine.as_mut()?;

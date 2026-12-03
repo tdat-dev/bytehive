@@ -418,6 +418,136 @@ impl Engine {
         Ok(())
     }
 
+    /// Switches the AI CLI for a single team member (CEO or specialist) and persists company.json.
+    pub fn set_person_cli(&mut self, host: &mut dyn Host, person_id: &str, cli: &str) -> Result<(), String> {
+        self.running()?;
+        let preset = crate::presets::preset(cli).ok_or_else(|| format!("Unknown AI engine: {cli}"))?;
+        let chosen = preset.id.to_string();
+        let (person, updated_role) = {
+            let Some(s) = &mut self.state else { return Ok(()) };
+            let Some(p) = s.company.people.iter_mut().find(|p| p.id == person_id) else {
+                return Err(format!("Team member {person_id} not found."));
+            };
+            p.cli = chosen.clone();
+            p.session = None;
+            let p_clone = p.clone();
+            let mut role_to_save = None;
+            if p_clone.rank == super::types::Rank::Founder
+                && let Some(r) = s.roles.iter_mut().find(|r| r.id == p_clone.role)
+            {
+                r.cli = chosen;
+                role_to_save = Some(r.clone());
+            }
+            store::save_company(&self.root, &s.company).map_err(|e| format!("{e:#}"))?;
+            (p_clone, role_to_save)
+        };
+        if let Some(r) = updated_role {
+            let _ = super::roles::save_one(&self.root, &r);
+        }
+        self.refresh_files(host, &[person], false);
+        self.changed();
+        Ok(())
+    }
+
+    /// Applies one AI CLI across the entire team (CEO, all specialists, and all Role Packs).
+    pub fn set_team_ai(&mut self, host: &mut dyn Host, cli: &str) -> Result<(), String> {
+        self.running()?;
+        let preset = crate::presets::preset(cli).ok_or_else(|| format!("Unknown AI engine: {cli}"))?;
+        let chosen = preset.id.to_string();
+        let (people, roles) = {
+            let Some(s) = &mut self.state else { return Ok(()) };
+            for p in &mut s.company.people {
+                if p.cli != chosen {
+                    p.cli = chosen.clone();
+                    p.session = None;
+                }
+            }
+            for r in &mut s.roles {
+                r.cli = chosen.clone();
+            }
+            store::save_company(&self.root, &s.company).map_err(|e| format!("{e:#}"))?;
+            (s.company.people.clone(), s.roles.clone())
+        };
+        for r in &roles {
+            let _ = super::roles::save_one(&self.root, r);
+        }
+        self.refresh_files(host, &people, false);
+        self.changed();
+        Ok(())
+    }
+
+    /// Connects a project folder as a Company floor immediately.
+    pub fn connect_project(&mut self, host: &mut dyn Host, dir: &str) -> Result<String, String> {
+        self.running()?;
+        let dir = dir.trim();
+        if dir.is_empty() {
+            return Err("Pick a valid project folder.".into());
+        }
+        let id = {
+            let Some(s) = &mut self.state else { return Err("Company not loaded.".into()) };
+            if let Some(existing) = s.company.floors.iter().find(|f| same_folder(&f.dir, dir)) {
+                existing.id.clone()
+            } else {
+                let taken: Vec<String> = s.company.floors.iter().map(|f| f.id.clone()).collect();
+                let name = crate::fleet::project_of(dir);
+                let fid = super::org::floor_id(&name, &taken);
+                s.company.floors.push(super::types::Floor { id: fid.clone(), dir: dir.to_string(), name, extra: serde_json::Map::new() });
+                store::save_company(&self.root, &s.company).map_err(|e| format!("{e:#}"))?;
+                fid
+            }
+        };
+        self.keep_out_of_git(host, dir);
+        self.changed();
+        Ok(id)
+    }
+
+    /// Directly hires a specialist onto the active floor with the user's chosen AI CLI.
+    pub fn hire_specialist(&mut self, host: &mut dyn Host, role_id: &str, cli: &str) -> Result<String, String> {
+        self.running()?;
+        self.sync_floors(host);
+        let preset = crate::presets::preset(cli).ok_or_else(|| format!("Unknown AI engine: {cli}"))?;
+        let chosen = preset.id.to_string();
+        let seats = host.seat_names();
+        let person = {
+            let Some(s) = &mut self.state else { return Err("Company not loaded.".into()) };
+            let Some(role) = s.roles.iter().find(|r| r.id == role_id).cloned() else {
+                return Err(format!("Unknown role {role_id}."));
+            };
+            if role.rank == super::types::Rank::Founder {
+                return Err("The team already has a CEO.".into());
+            }
+            let floor_id = s
+                .company
+                .floors
+                .first()
+                .map(|f| f.id.clone())
+                .ok_or_else(|| "Connect a project folder first before adding specialists.".to_string())?;
+            let taken: Vec<String> = s.company.people.iter().map(|p| p.name.clone()).chain(seats.iter().cloned()).collect();
+            let name = owner::name_for_new(&role.title, &taken);
+            let id = format!("p{}", crate::board::uid(""));
+            let person = super::types::Person {
+                id: id.clone(),
+                name,
+                role: role.id.clone(),
+                rank: role.rank.clone(),
+                floor: Some(floor_id),
+                boss: Some(super::types::FOUNDER_ID.into()),
+                cli: chosen,
+                look: role.look.clone(),
+                session: None,
+                worktree: None,
+                branch: None,
+                extra: serde_json::Map::new(),
+            };
+            s.company.people.push(person.clone());
+            store::save_company(&self.root, &s.company).map_err(|e| format!("{e:#}"))?;
+            person
+        };
+        self.refresh_files(host, std::slice::from_ref(&person), false);
+        self.changed();
+        Ok(person.id)
+    }
+
     pub fn view(&self) -> CompanyView {
         let alerts = self.alerts();
         let mut job_cards: BTreeMap<String, JobCards> = BTreeMap::new();

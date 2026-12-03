@@ -362,3 +362,21 @@ fn tells_the_founder_a_plan_that_hires_with_no_cards_is_refused() {
     assert_eq!(t.job(0).status, JobStatus::Planning);
     assert!(t.said_all().contains("Plan for J-0001 refused: It hires people but gives them no stages or cards. Add the stages they will work on."), "{:?}", t.said());
 }
+
+#[test]
+fn switches_ceo_and_team_ai_and_hires_specialist_directly() {
+    let mut t = T::new();
+    let fid = t.e.connect_project(&mut t.host, A).unwrap();
+    assert!(!fid.is_empty());
+    t.e.set_person_cli(&mut t.host, "founder", "codex").unwrap();
+    assert_eq!(t.e.state().unwrap().company.people[0].cli, "codex");
+
+    let pid = t.e.hire_specialist(&mut t.host, "designer", "agy").unwrap();
+    let hired = t.e.state().unwrap().company.people.iter().find(|p| p.id == pid).unwrap();
+    assert_eq!(hired.role, "designer");
+    assert_eq!(hired.cli, "agy");
+
+    t.e.set_team_ai(&mut t.host, "opencode").unwrap();
+    assert!(t.e.state().unwrap().company.people.iter().all(|p| p.cli == "opencode"));
+    assert!(t.e.state().unwrap().roles.iter().all(|r| r.cli == "opencode"));
+}

@@ -5,12 +5,11 @@
 use crate::company::launch::available_host_mcp_servers;
 use crate::company::org::valid_role_id;
 use crate::company::types::{Look, Rank, RoleDef};
+use crate::presets::PRESETS;
 use gpui_kit::component::input::{Input, InputState, Textarea, TextareaState};
 
 use super::look::*;
 use super::*;
-
-const CLIS: [&str; 4] = ["claude", "codex", "agy", "opencode"];
 
 pub(in crate::inbox) struct StudioState {
     pub selected_id: Option<String>,
@@ -48,7 +47,7 @@ impl Inbox {
             paths_input: cx.new(|cx| InputState::new(window, cx).placeholder("src/**, docs/**").default_value(first.map(|r| r.writable_paths.join(", ")).unwrap_or_default())),
             prompt_input: cx.new(|cx| TextareaState::new(window, cx).auto_grow(6, 14).default_value(first.map(|r| r.prompt.clone()).unwrap_or_default())),
             memory_input: cx.new(|cx| TextareaState::new(window, cx).auto_grow(3, 8).placeholder("Domain lessons learned across missions...").default_value(first.and_then(|r| r.memory.clone()).unwrap_or_default())),
-            cli: first.map(|r| r.cli.clone()).unwrap_or_else(|| "claude".into()),
+            cli: first.map(|r| r.cli.clone()).unwrap_or_else(|| self.co_preferred_cli()),
             host_mcps: available_host_mcp_servers(),
             status: None,
             error: None,
@@ -81,10 +80,11 @@ impl Inbox {
     }
 
     fn studio_new_role(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let default_cli = self.co_preferred_cli();
         let Some(st) = &mut self.company.studio else { return };
         st.selected_id = None;
         st.creating = true;
-        st.cli = "claude".into();
+        st.cli = default_cli;
         st.status = None;
         st.error = None;
         st.id_input.update(cx, |i, cx| i.set_value("", window, cx));
@@ -160,6 +160,7 @@ impl Inbox {
     }
 
     pub(super) fn co_studio(&mut self, roles: Vec<RoleDef>, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        self.co_ensure_installed_clis();
         self.ensure_studio(&roles, window, cx);
         let Some(st) = &self.company.studio else {
             return div().into_any_element();
@@ -279,16 +280,44 @@ impl Inbox {
                     .flex()
                     .flex_col()
                     .gap(px(S1))
-                    .child(text(META, INK_3).child("CLI Engine"))
-                    .child(div().flex().gap(px(S2)).children(CLIS.iter().map(|cli| {
-                        let on = cli_now == *cli;
-                        let val = (*cli).to_string();
-                        button(SharedString::from(format!("co-st-cli-{cli}")), *cli, if on { Btn::Primary } else { Btn::Secondary }, true, false).on_click(cx.listener(move |this, _, _, cx| {
-                            if let Some(st) = &mut this.company.studio {
-                                st.cli = val.clone();
-                            }
-                            cx.notify();
-                        }))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(text(META, INK_3).child("AI Engine"))
+                            .child(button("co-st-apply-all", "Apply to all roles", Btn::Secondary, true, false).on_click(cx.listener({
+                                let apply_cli = cli_now.clone();
+                                move |this, _, _, cx| this.co_set_team_ai(&apply_cli, cx)
+                            }))),
+                    )
+                    .child(div().flex().flex_wrap().gap(px(6.0)).children(PRESETS.iter().map(|p| {
+                        let on = cli_now.eq_ignore_ascii_case(p.id) || cli_now.eq_ignore_ascii_case(p.program);
+                        let val = p.id.to_string();
+                        let installed = self.company.installed_clis.as_deref().is_none_or(|list| list.contains(&p.id));
+                        div()
+                            .id(SharedString::from(format!("co-st-cli-{}", p.id)))
+                            .cursor_pointer()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.0))
+                            .h(px(28.0))
+                            .pl(px(6.0))
+                            .pr(px(10.0))
+                            .rounded_full()
+                            .text_size(px(12.0))
+                            .font_weight(if on { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
+                            .when(on, |d| d.bg(c(HONEY).opacity(0.22)).text_color(c(INK)).shadow(vec![ring(c(HONEY).opacity(0.6))]))
+                            .when(!on, |d| d.bg(white_at(0.05)).text_color(c(INK_2)).hover(|h| h.bg(white_at(0.1)).text_color(c(INK))))
+                            .when(!installed && !on, |d| d.opacity(0.45))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if let Some(st) = &mut this.company.studio {
+                                    st.cli = val.clone();
+                                }
+                                cx.notify();
+                            }))
+                            .child(self.mark(p.program, 16.0, 4.0))
+                            .child(p.label)
                     }))),
             )
             .child(

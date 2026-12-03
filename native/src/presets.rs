@@ -17,17 +17,19 @@ pub struct Preset {
 pub const PRESETS: &[Preset] = &[
     Preset { id: "claude", label: "Claude Code", program: "claude", skip_args: &["--dangerously-skip-permissions"] },
     Preset { id: "codex", label: "Codex", program: "codex", skip_args: &["--yolo"] },
+    Preset { id: "agy", label: "Antigravity", program: "agy", skip_args: &[] },
+    Preset { id: "opencode", label: "OpenCode", program: "opencode", skip_args: &[] },
     Preset { id: "gemini", label: "Gemini", program: "gemini", skip_args: &["--yolo"] },
-    Preset { id: "aider", label: "Aider", program: "aider", skip_args: &["--yes-always"] },
     Preset { id: "cursor", label: "Cursor Agent", program: "cursor-agent", skip_args: &[] },
-    Preset { id: "opencode", label: "opencode", program: "opencode", skip_args: &[] },
-    Preset { id: "qwen", label: "Qwen Code", program: "qwen", skip_args: &["--yolo"] },
     Preset { id: "copilot", label: "GitHub Copilot", program: "copilot", skip_args: &["--allow-all-tools"] },
+    Preset { id: "qwen", label: "Qwen Code", program: "qwen", skip_args: &["--yolo"] },
+    Preset { id: "aider", label: "Aider", program: "aider", skip_args: &["--yes-always"] },
     Preset { id: "goose", label: "Goose", program: "goose", skip_args: &[] },
 ];
 
 pub fn preset(id: &str) -> Option<&'static Preset> {
-    PRESETS.iter().find(|p| p.id == id)
+    let key = if id.eq_ignore_ascii_case("antigravity") { "agy" } else { id };
+    PRESETS.iter().find(|p| p.id.eq_ignore_ascii_case(key) || p.program.eq_ignore_ascii_case(key))
 }
 
 /// Whether `program` is on PATH, as cmd.exe would find it.

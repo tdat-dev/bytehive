@@ -15,7 +15,7 @@ fn has_pair(args: &[String], a: &str, b: &str) -> bool {
 fn every_cli_new_agent_offers_has_its_way_written_down() {
     // A preset added without a line in coverage() lands in the "none" arm: this
     // list is what makes that a choice someone wrote, not an accident.
-    let known = ["claude", "codex", "gemini", "aider", "cursor-agent", "opencode", "qwen", "copilot", "goose"];
+    let known = ["claude", "codex", "agy", "gemini", "aider", "cursor-agent", "opencode", "qwen", "copilot", "goose"];
     for p in crate::presets::PRESETS {
         assert!(known.contains(&p.program), "{} has no harness line: add it to coverage() and here", p.program);
     }

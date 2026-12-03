@@ -437,7 +437,7 @@ fn run_extras(spec: &Spec, program: &str) -> Result<Extras, String> {
 
 fn run_extras_with(spec: &Spec, program: &str, company: impl FnOnce(&Spec) -> Result<Extras, String>) -> Result<Extras, String> {
     if spec.person.is_some() {
-        if matches!(program, "claude" | "codex" | "opencode" | "agy" | "antigravity") {
+        if crate::presets::preset(program).is_some() || matches!(program, "claude" | "codex" | "opencode" | "agy" | "antigravity") {
             return company(spec);
         }
         eprintln!("[bytehive] {} runs {program}, which has no Team Role Pack launch: started as a plain agent", spec.name);

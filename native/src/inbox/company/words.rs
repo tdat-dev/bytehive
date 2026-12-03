@@ -208,11 +208,7 @@ pub(super) fn more_for(title: &str) -> String {
 }
 
 pub(super) fn open_desk(name: &str) -> String {
-    format!("Open {name}'s desk")
-}
-
-pub(super) fn desk_not_ready(name: &str) -> String {
-    format!("Getting {name}'s desk ready. Try again in a moment.")
+    format!("Open {name}'s workspace")
 }
 
 /// Ending a job is its own decision: the confirm says what stops and what stays.

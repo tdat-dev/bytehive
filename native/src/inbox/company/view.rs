@@ -71,7 +71,7 @@ impl Inbox {
             TeamTab::Workspace => {
                 let panel = || div().flex().flex_col().min_h_0().mb(px(DOCK_H)).rounded(px(R_PANEL)).bg(c(PANEL)).shadow(vec![ring(line())]).overflow_hidden();
                 let left_and_center: AnyElement = match &snap.model {
-                    Some(m) => self.co_workspace(m, &missions, compact, cx),
+                    Some(m) => self.co_workspace(m, &missions, &roles, compact, cx),
                     None => panel().flex_1().min_w_0().ml(px(16.0)).child(text(BODY, INK_2).p(px(S4)).child(snap.note.clone().unwrap_or_else(|| words::STARTING.into()))).into_any_element(),
                 };
                 let mut side = panel().flex_none().w(px(rail_w)).mx(px(16.0));

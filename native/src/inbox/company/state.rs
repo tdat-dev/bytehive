@@ -3,6 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use crate::company::types::FOUNDER_ID;
 use crate::inbox::Launch;
 use crate::presets::PRESETS;
 use super::rows::Target;
@@ -24,22 +25,53 @@ pub(in crate::inbox) enum MissionTab {
     Deliverables,
 }
 
+/// What the Center Stage of the Team Agents Workspace is currently showing.
+/// Clicking the CEO, a mission, a specialist, or a Quick Solo agent stays inside
+/// the Team Workspace instead of jumping to a raw terminal screen.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(in crate::inbox) enum CenterView {
+    #[default]
+    Ceo,
+    Mission(String),
+    Agent(String),
+    Solo(usize),
+}
+
+#[derive(Clone, Debug)]
+pub(in crate::inbox) struct OwnerNote {
+    /// "founder", a specialist person id, or "solo:<seat_id>".
+    pub target: String,
+    pub text: String,
+}
+
 #[derive(Default)]
 pub(in crate::inbox) struct CompanyUi {
     /// The Team Workspace is up as the default home of ByteHive.
     pub open: bool,
     /// Active top-level tab: Workspace (CEO + Missions), Team Studio, or Office 3D.
     pub page_tab: TeamTab,
+    /// Active room inside the Center Stage (CEO, Mission, Specialist, or Quick Solo).
+    pub center: CenterView,
     /// Currently selected Mission/Job id in the Workspace center stage.
     pub selected_mission: Option<String>,
     /// Center stage tab inside a Mission Room: Team Feed or Deliverables.
     pub mission_tab: MissionTab,
     /// Selected artifact path in Deliverables preview.
     pub selected_artifact: Option<String>,
-    /// Unified composer mode: false = Message CEO (Team Mission), true = Quick Solo (1 Agent).
+    /// Unified composer mode: false = Team (CEO / direct specialist), true = Quick Solo (1 Agent).
     pub solo_mode: bool,
     /// Selected CLI when launching a Quick Solo agent.
     pub solo_cli: String,
+    /// Inline "+ Add Specialist" picker state in the Team Roster sidebar.
+    pub adding_specialist: bool,
+    /// Selected AI CLI for the next manually hired specialist.
+    pub hire_cli: String,
+    /// Cached list of preset CLI ids detected on PATH (populated once).
+    pub installed_clis: Option<Vec<&'static str>>,
+    /// Owner messages sent during this session, shown cleanly in the room feed.
+    pub owner_log: Vec<OwnerNote>,
+    /// Opt-in debug console drawer inside an Agent or Solo room (always off by default).
+    pub inspect_console: bool,
     /// Team Studio editor state.
     pub studio: Option<super::studio::StudioState>,
     /// The person whose desk is on the stage, for the crumb back.
@@ -176,20 +208,200 @@ impl Inbox {
         cx.notify();
     }
 
-    /// Unified composer submit: either dispatches a Mission to the CEO, or
-    /// launches one Quick Solo agent directly without Mission/Board overhead.
+    /// Cached installed CLI preset ids on this machine (detected once).
+    pub(super) fn co_ensure_installed_clis(&mut self) {
+        if self.company.installed_clis.is_none() {
+            let found: Vec<&'static str> = PRESETS.iter().filter(|p| crate::presets::installed(p.program)).map(|p| p.id).collect();
+            self.company.installed_clis = Some(found);
+        }
+    }
+
+    /// Best default AI CLI when the user has not picked one yet: respects prefs, then first installed.
+    pub(super) fn co_preferred_cli(&self) -> String {
+        if !self.company.solo_cli.is_empty() {
+            return self.company.solo_cli.clone();
+        }
+        if self.prefs.default_cli != "last" && crate::presets::preset(&self.prefs.default_cli).is_some() {
+            return self.prefs.default_cli.clone();
+        }
+        if let Some(last) = self.prefs.last_cli.as_deref()
+            && !last.starts_with("custom:")
+            && crate::presets::preset(last).is_some()
+        {
+            return last.to_string();
+        }
+        if let Some(list) = &self.company.installed_clis
+            && let Some(first) = list.first()
+        {
+            return (*first).to_string();
+        }
+        "claude".to_string()
+    }
+
+    fn co_sync_seat_cli(&mut self, person_id: &str, cli_id: &str) {
+        let Some(preset) = crate::presets::preset(cli_id) else { return };
+        let Some(idx) = self.co_seat(person_id) else { return };
+        if self.fleet.seats[idx].spec.cli.eq_ignore_ascii_case(preset.program) {
+            return;
+        }
+        self.fleet.stop(idx);
+        let spec = &mut self.fleet.seats[idx].spec;
+        spec.cli = preset.program.to_string();
+        spec.args = preset.skip_args.iter().map(|s| s.to_string()).collect();
+        spec.session_id = None;
+        self.fleet.save();
+    }
+
+    /// Switches the AI CLI for a single team member (CEO or specialist).
+    pub(super) fn co_set_person_cli(&mut self, person_id: &str, cli: &str, cx: &mut Context<Self>) {
+        let r = self.co_engine(cx, |e, host| e.set_person_cli(host, person_id, cli));
+        if self.co_result(r, cx) {
+            self.co_sync_seat_cli(person_id, cli);
+            if person_id == FOUNDER_ID {
+                self.company.solo_cli = cli.to_string();
+                self.company.hire_cli = cli.to_string();
+                self.prefs.default_cli = cli.to_string();
+                self.prefs.save();
+            }
+            let label = crate::presets::preset(cli).map(|p| p.label).unwrap_or(cli);
+            self.toast(format!("AI engine switched to {label}."), cx);
+        }
+        cx.notify();
+    }
+
+    /// Applies one AI CLI across the CEO, all specialists, and all Role Packs.
+    pub(super) fn co_set_team_ai(&mut self, cli: &str, cx: &mut Context<Self>) {
+        let people: Vec<String> = self
+            .company
+            .engine
+            .as_ref()
+            .and_then(|e| e.view().company)
+            .map(|c| c.people.into_iter().map(|p| p.id).collect())
+            .unwrap_or_default();
+        let r = self.co_engine(cx, |e, host| e.set_team_ai(host, cli));
+        if self.co_result(r, cx) {
+            for pid in people {
+                self.co_sync_seat_cli(&pid, cli);
+            }
+            self.company.solo_cli = cli.to_string();
+            self.company.hire_cli = cli.to_string();
+            self.prefs.default_cli = cli.to_string();
+            self.prefs.save();
+            let label = crate::presets::preset(cli).map(|p| p.label).unwrap_or(cli);
+            self.toast(format!("All team roles now use {label}."), cx);
+        }
+        cx.notify();
+    }
+
+    /// Opens the native folder picker to connect a project folder directly to the Team Workspace.
+    pub(super) fn co_pick_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let picked = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Choose project folder for your Team".into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = picked.await
+                && let Some(path) = paths.first()
+            {
+                let dir = path.display().to_string();
+                let _ = this.update_in(cx, |this, _, cx| {
+                    this.prefs.open_project(&dir);
+                    let r = this.co_engine(cx, |e, host| e.connect_project(host, &dir).map(|_| ()));
+                    if this.co_result(r, cx) {
+                        let name = crate::fleet::project_of(&dir);
+                        this.toast(format!("Connected project {name}."), cx);
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// Hires a specialist directly onto the team roster with the chosen AI CLI.
+    pub(super) fn co_hire_specialist(&mut self, role_id: &str, cli: &str, cx: &mut Context<Self>) {
+        let res = self.co_engine(cx, |e, host| e.hire_specialist(host, role_id, cli));
+        match res {
+            Some(Ok(pid)) => {
+                self.company.adding_specialist = false;
+                self.company.center = CenterView::Agent(pid);
+                self.company.inspect_console = false;
+                self.company.failure = None;
+                self.toast(format!("Added {role_id} specialist to your team."), cx);
+            }
+            Some(Err(why)) => {
+                self.company.failure = Some(why);
+                self.company.failed_at = now_ms();
+            }
+            None => {}
+        }
+        cx.notify();
+    }
+
+    /// Unified composer submit:
+    /// - Quick Solo mode: sends a follow-up if viewing a Solo room, else launches a new 1-Agent Solo room.
+    /// - Team mode: messages the focused Specialist directly when in an Agent room, else messages the CEO.
     pub(super) fn co_submit_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.company.confirm.is_some() {
             return;
         }
         if self.company.solo_mode {
-            self.co_launch_solo(window, cx);
+            if let CenterView::Solo(idx) = self.company.center
+                && idx < self.fleet.seats.len()
+            {
+                self.co_solo_followup(idx, window, cx);
+            } else {
+                self.co_launch_solo(window, cx);
+            }
+            return;
+        }
+        if let CenterView::Agent(pid) = self.company.center.clone() {
+            self.co_message_person(&pid, window, cx);
         } else {
             self.co_give(window, cx);
         }
     }
 
-    /// Launches a single standalone agent for a quick one-off task.
+    /// Sends a direct message to a specialist without leaving the Team Workspace.
+    pub(super) fn co_message_person(&mut self, person_id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(ask) = self.company.ask.clone() else { return };
+        let text = ask.read(cx).value().to_string();
+        if text.trim().is_empty() {
+            return;
+        }
+        self.company.box_failure = None;
+        let sent = self.co_engine(cx, |e, host| e.message_person(host, person_id, &text)).is_some();
+        if sent {
+            self.company.owner_log.push(OwnerNote { target: person_id.to_string(), text: text.trim().to_string() });
+            if ask.read(cx).value() == text {
+                ask.update(cx, |a, cx| a.set_value("", window, cx));
+            }
+        }
+        cx.notify();
+    }
+
+    /// Sends a follow-up message to a Quick Solo agent right from its clean room.
+    pub(super) fn co_solo_followup(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(ask) = self.company.ask.clone() else { return };
+        let text = ask.read(cx).value().to_string();
+        if text.trim().is_empty() || index >= self.fleet.seats.len() {
+            return;
+        }
+        if self.fleet.seats[index].terminal.is_none() {
+            let _ = self.fleet.start(index, cx);
+        }
+        let seat_id = self.fleet.seats[index].spec.id.clone();
+        self.queue_message(seat_id.clone(), text.trim().to_string(), cx);
+        self.company.owner_log.push(OwnerNote { target: format!("solo:{seat_id}"), text: text.trim().to_string() });
+        if ask.read(cx).value() == text {
+            ask.update(cx, |a, cx| a.set_value("", window, cx));
+        }
+        cx.notify();
+    }
+
+    /// Launches a single standalone agent for a quick one-off task, staying inside the Team Workspace.
     pub(super) fn co_launch_solo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(ask) = self.company.ask.clone() else { return };
         let text = ask.read(cx).value().to_string();
@@ -200,26 +412,32 @@ impl Inbox {
             .prefs
             .project
             .clone()
-            .or_else(|| self.fleet.seats.first().map(|s| s.spec.cwd.clone()))
-            .or_else(|| self.company.engine.as_ref().and_then(|e| e.view().company).and_then(|c| c.floors.first().map(|f| f.dir.clone())));
+            .or_else(|| self.company.engine.as_ref().and_then(|e| e.view().company).and_then(|c| c.floors.first().map(|f| f.dir.clone())))
+            .or_else(|| self.fleet.seats.first().map(|s| s.spec.cwd.clone()));
         let Some(dir) = dir else {
-            self.company.box_failure = Some("Open a project folder first (Settings or Ctrl+K).".into());
+            self.company.box_failure = Some("Connect a project folder first using + Project in the sidebar.".into());
             self.company.failed_at = now_ms();
             cx.notify();
             return;
         };
-        let cli = if self.company.solo_cli.is_empty() { "claude".to_string() } else { self.company.solo_cli.clone() };
-        let (program, args, remembered) = if let Some(p) = PRESETS.iter().find(|p| p.id == cli || p.program == cli) {
+        let cli = self.co_preferred_cli();
+        let (program, args, remembered) = if let Some(p) = PRESETS.iter().find(|p| p.id.eq_ignore_ascii_case(&cli) || p.program.eq_ignore_ascii_case(&cli)) {
             let a = if self.prefs.skip_perms { p.skip_args.iter().map(|s| s.to_string()).collect() } else { Vec::new() };
             (p.program.to_string(), a, p.id.to_string())
         } else {
             (cli.clone(), Vec::new(), format!("custom:{cli}"))
         };
-        match self.launch(Launch { program, args, dir, count: 1, job: text.clone(), remembered, quiet: false }, window, cx) {
+        let before_len = self.fleet.seats.len();
+        // quiet: true keeps us inside the clean Team Workspace instead of jumping to the raw terminal view.
+        match self.launch(Launch { program, args, dir, count: 1, job: text.clone(), remembered, quiet: true }, window, cx) {
             Ok(()) => {
                 ask.update(cx, |a, cx| a.set_value("", window, cx));
-                self.company.open = false;
-                self.company.desk = None;
+                if self.fleet.seats.len() > before_len {
+                    let seat_id = self.fleet.seats[before_len].spec.id.clone();
+                    self.company.owner_log.push(OwnerNote { target: format!("solo:{seat_id}"), text: text.trim().to_string() });
+                    self.company.center = CenterView::Solo(before_len);
+                }
+                self.company.inspect_console = false;
                 self.company.box_failure = None;
             }
             Err(why) => {
@@ -230,13 +448,26 @@ impl Inbox {
         cx.notify();
     }
 
-    /// Opens an existing Quick Solo seat directly on stage.
-    pub(super) fn co_open_solo_seat(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+    /// Selects a Quick Solo agent inside the Team Workspace (never jumps to raw terminal).
+    pub(super) fn co_open_solo_seat(&mut self, index: usize, _window: &mut Window, cx: &mut Context<Self>) {
+        if index >= self.fleet.seats.len() {
+            return;
+        }
+        self.company.open = true;
+        self.company.page_tab = TeamTab::Workspace;
+        self.company.solo_mode = true;
+        self.company.center = CenterView::Solo(index);
+        self.company.inspect_console = false;
+        cx.notify();
+    }
+
+    /// Explicit opt-in debug console view: ONLY opened when the user manually clicks "Console".
+    pub(super) fn co_open_console(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         if index >= self.fleet.seats.len() {
             return;
         }
         self.company.open = false;
-        self.company.desk = None;
+        self.company.desk = self.fleet.seats[index].spec.person.clone();
         self.fleet.focus(index, window, cx);
         cx.notify();
     }
@@ -258,8 +489,13 @@ impl Inbox {
         };
         match r {
             Some(Ok(())) => {
+                self.company.owner_log.push(OwnerNote { target: FOUNDER_ID.into(), text: text.trim().to_string() });
                 if ask.read(cx).value() == text {
                     ask.update(cx, |a, cx| a.set_value("", window, cx));
+                }
+                if let Some(latest) = self.company.engine.as_ref().and_then(|e| e.view().jobs.last().map(|j| j.id.clone())) {
+                    self.company.selected_mission = Some(latest.clone());
+                    self.company.center = CenterView::Mission(latest);
                 }
             }
             Some(Err(why)) => {
@@ -287,7 +523,7 @@ impl Inbox {
         }
     }
 
-    fn co_result(&mut self, r: Option<Result<(), String>>, cx: &mut Context<Self>) -> bool {
+    pub(super) fn co_result(&mut self, r: Option<Result<(), String>>, cx: &mut Context<Self>) -> bool {
         let ok = matches!(r, Some(Ok(())));
         self.company.failed_at = now_ms();
         self.company.failure = match r {
@@ -405,33 +641,22 @@ impl Inbox {
         self.fleet.seats.iter().position(|s| s.spec.person.as_deref() == Some(person))
     }
 
-    /// Where a card or a person takes you: their desk is their seat on the
-    /// stage, a merge opens their Changes. Someone with no seat is woken first.
+    /// Clicking a person or Need card opens their clean Room inside the Team Workspace
+    /// instead of kicking the user out to a raw terminal screen.
     pub(super) fn co_go(&mut self, to: Target, window: &mut Window, cx: &mut Context<Self>) {
         let (id, changes) = match to {
             Target::Company => return,
             Target::Desk(id) => (id, false),
             Target::Changes(id) => (id, true),
         };
-        if self.co_seat(&id).is_none() {
-            let r = self.co_engine(cx, |e, host| e.wake_person(host, &id));
-            if !self.co_result(r, cx) {
-                return;
-            }
-        }
-        let Some(index) = self.co_seat(&id) else { return };
-        // A seat just started is still getting its folder: no desk to show yet.
-        if self.fleet.seats[index].preparing {
-            let name = self.fleet.seats[index].spec.name.clone();
-            self.company.failure = Some(desk_not_ready(&name));
-            self.company.failed_at = now_ms();
-            cx.notify();
-            return;
-        }
-        self.company.open = false;
-        self.company.desk = Some(id);
-        self.fleet.focus(index, window, cx);
-        if changes {
+        self.company.open = true;
+        self.company.page_tab = TeamTab::Workspace;
+        self.company.solo_mode = false;
+        self.company.inspect_console = false;
+        self.company.center = if id == FOUNDER_ID { CenterView::Ceo } else { CenterView::Agent(id.clone()) };
+        if changes
+            && let Some(index) = self.co_seat(&id)
+        {
             self.open_changes(index, window, cx);
         }
         cx.notify();
