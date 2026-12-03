@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-03
+
+### Added
+
+- **CEO-led Specialist Team Agents Workspace.** Message one CEO in `#team-hq` to plan multi-stage specialist pipelines (Researcher, Designer, Developer, QA, Marketing, Copywriter), track handoff Receipt Cards inline, inspect deliverables and traces in the right-hand Inspector, and approve only executive decisions.
+- **Selectable multi-AI engines across the whole team.** Choose Claude Code, Codex, Antigravity, OpenCode, Cursor Agent, GitHub Copilot, Gemini, Qwen Code, Aider, or Goose per specialist, for the CEO, or across all roles via compact dropdown pickers and Team Studio.
+- **Human teammate directory, 1-click Squad presets, and shared Team Brain.** Assemble Product, Engineering, or Growth squads in one click, DM any teammate 1-1 or via `@mention`, share company-wide rules through Team Brain (`team-brain.md`), and keep Quick Ask (1 Agent) available for small one-off tasks.
+
+### Changed
+
+- **Team-first workspace without raw terminal takeovers.** Removed legacy micro-task Kanban/Grid/Home/Conductor views; clicking the CEO, specialists, pipeline stages, or Quick Ask stays inside clean collaboration rooms while keeping Debug Console opt-in.
+
 ## [0.19.7] - 2026-11-25
 
 ### Fixed
