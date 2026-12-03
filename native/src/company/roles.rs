@@ -27,10 +27,14 @@ fn shipped(rel: &str) -> Option<&'static str> {
     SHIPPED.iter().find(|(p, _)| *p == rel).map(|(_, text)| *text)
 }
 
-/// A role.json with its prompt beside it, as one RoleDef.
-fn with_prompt(json: &str, prompt: String) -> Option<RoleDef> {
+/// A role.json with its prompt and optional domain memory beside it, as one RoleDef.
+fn with_prompt(json: &str, prompt: String, memory: Option<String>) -> Option<RoleDef> {
     let mut def: Value = parse_owned(json).ok()?;
-    def.as_object_mut()?.insert("prompt".into(), Value::String(prompt));
+    let obj = def.as_object_mut()?;
+    obj.insert("prompt".into(), Value::String(prompt));
+    if let Some(mem) = memory.filter(|m| !m.trim().is_empty()) {
+        obj.insert("memory".into(), Value::String(mem));
+    }
     serde_json::from_value(def).ok()
 }
 
@@ -40,7 +44,8 @@ pub fn default_roles() -> Vec<RoleDef> {
         .iter()
         .filter_map(|(path, json)| {
             let dir = path.strip_suffix("/role.json").filter(|d| !d.contains('/'))?;
-            with_prompt(json, lf(shipped(&format!("{dir}/prompt.md"))?))
+            let mem = shipped(&format!("{dir}/memory.md")).map(lf);
+            with_prompt(json, lf(shipped(&format!("{dir}/prompt.md"))?), mem)
         })
         .collect()
 }
@@ -83,7 +88,7 @@ pub(crate) fn write_new(path: &Path, text: &str) -> io::Result<()> {
     fs::write(path, text)
 }
 
-/// role.json as the app writes it: the role without its prompt, keys in the role's order.
+/// role.json as the app writes it: the role without its prompt/memory, keys in the role's order.
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 struct RoleFile<'a> {
@@ -95,10 +100,28 @@ struct RoleFile<'a> {
     deny_tools: &'a [String],
     look: &'a Look,
     skills: &'a [String],
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    mcp_servers: &'a Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    writable_paths: &'a Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    handoff_template: &'a Option<String>,
 }
 
 fn role_json(r: &RoleDef) -> io::Result<String> {
-    let file = RoleFile { id: &r.id, title: &r.title, department: &r.department, rank: &r.rank, cli: &r.cli, deny_tools: &r.deny_tools, look: &r.look, skills: &r.skills };
+    let file = RoleFile {
+        id: &r.id,
+        title: &r.title,
+        department: &r.department,
+        rank: &r.rank,
+        cli: &r.cli,
+        deny_tools: &r.deny_tools,
+        look: &r.look,
+        skills: &r.skills,
+        mcp_servers: &r.mcp_servers,
+        writable_paths: &r.writable_paths,
+        handoff_template: &r.handoff_template,
+    };
     Ok(serde_json::to_string_pretty(&file)?)
 }
 
@@ -115,6 +138,9 @@ pub fn seed(root: &Path) -> io::Result<()> {
         let json = shipped(&format!("{}/role.json", role.id)).map(|t| lf(t).trim_end().to_string());
         write_new(&dir.join("role.json"), &json.map_or_else(|| role_json(&role), Ok)?)?;
         write_new(&dir.join("prompt.md"), &role.prompt)?;
+        if let Some(mem) = &role.memory {
+            write_new(&dir.join("memory.md"), mem)?;
+        }
         for s in skill_files(&role) {
             write_new(&skill_path(root, &role.id, &s.name), &s.text)?;
         }
@@ -132,9 +158,27 @@ pub fn load(root: &Path) -> io::Result<Vec<RoleDef>> {
         .filter_map(|e| {
             let json = fs::read_to_string(e.path().join("role.json")).ok()?;
             let prompt = fs::read_to_string(e.path().join("prompt.md")).ok()?;
-            with_prompt(&json, prompt)
+            let mem = fs::read_to_string(e.path().join("memory.md")).ok();
+            with_prompt(&json, prompt, mem)
         })
         .collect())
+}
+
+/// Saves a single Role Pack (role.json, prompt.md, optional memory.md) from Team Studio.
+pub fn save_one(root: &Path, role: &RoleDef) -> io::Result<()> {
+    let dir = root.join("roles").join(&role.id);
+    write_new(&dir.join("role.json"), &role_json(role)?)?;
+    write_new(&dir.join("prompt.md"), &role.prompt)?;
+    let mem_path = dir.join("memory.md");
+    match role.memory.as_deref().map(str::trim) {
+        Some(text) if !text.is_empty() => write_new(&mem_path, text)?,
+        _ => {
+            if mem_path.exists() {
+                let _ = fs::remove_file(&mem_path);
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Writes the roles a plan drafted, now the owner has approved them (engine.ts
@@ -142,13 +186,7 @@ pub fn load(root: &Path) -> io::Result<Vec<RoleDef>> {
 pub fn save(root: &Path, roles: &[RoleDef]) -> Vec<String> {
     roles
         .iter()
-        .filter_map(|role| {
-            let dir = root.join("roles").join(&role.id);
-            let wrote = role_json(role)
-                .and_then(|json| write_new(&dir.join("role.json"), &json))
-                .and_then(|()| write_new(&dir.join("prompt.md"), &role.prompt));
-            wrote.err().map(|e| format!("Role {} was not saved: {e}.", role.id))
-        })
+        .filter_map(|role| save_one(root, role).err().map(|e| format!("Role {} was not saved: {e}.", role.id)))
         .collect()
 }
 

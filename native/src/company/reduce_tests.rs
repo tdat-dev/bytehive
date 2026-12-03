@@ -19,6 +19,10 @@ pub(super) fn role() -> RoleDef {
         look: look(),
         prompt: "p".into(),
         skills: vec![],
+        mcp_servers: vec![],
+        writable_paths: vec![],
+        handoff_template: None,
+        memory: None,
     }
 }
 
@@ -65,8 +69,9 @@ pub(super) fn hire(role: &str, floor: &str) -> Hire {
 pub(super) fn plan() -> JobPlan {
     JobPlan {
         summary: "Add marketing".into(),
-        // A hire comes with work: a plan that hires with no cards is refused.
+        // A hire comes with work: a plan that hires with no stages or cards is refused.
         cards: vec![card("b", None)],
+        stages: vec![],
         hires: vec![hire("marketing", "b")],
         token_cap: None,
         new_roles: None,
@@ -186,7 +191,9 @@ fn apply_request_still_delivers_a_message_from_someone_who_is_not_on_the_paused_
 
 #[test]
 fn apply_request_drops_a_forged_message_that_breaks_the_hierarchy() {
-    assert!(apply_request(&state(), &message("d1", "Founder", "hi")).effects.is_empty());
+    let mut s = state();
+    s.company.people.push(person("d2", "Minh", "developer", Rank::Staff, "b", FOUNDER_ID));
+    assert!(apply_request(&s, &message("d1", "Minh", "hi")).effects.is_empty());
 }
 
 #[test]

@@ -22,7 +22,7 @@ pub fn valid_role_id(id: &str) -> bool {
 }
 
 /// A drafted role as the app will run it: staff on Claude with nothing denied, whatever
-/// the plan's JSON says. Only the four fields of a draft are the Founder's to set.
+/// the plan's JSON says. Only the four fields of a draft are the CEO's to set.
 pub fn from_draft(d: &NewRole) -> RoleDef {
     RoleDef {
         id: d.id.clone(),
@@ -34,6 +34,10 @@ pub fn from_draft(d: &NewRole) -> RoleDef {
         deny_tools: Vec::new(),
         look: Look { shirt: "#7d8b99".into(), hair: "#2a2e3a".into(), prop: "none".into(), edited: None, ..Default::default() },
         skills: Vec::new(),
+        mcp_servers: Vec::new(),
+        writable_paths: Vec::new(),
+        handoff_template: None,
+        memory: None,
     }
 }
 
@@ -70,7 +74,9 @@ pub fn person_by_id<'a>(c: &'a Company, id: &str) -> Option<&'a Person> {
 }
 
 pub fn person_by_name<'a>(c: &'a Company, name: &str) -> Option<&'a Person> {
-    c.people.iter().find(|p| same(&p.name, name))
+    c.people
+        .iter()
+        .find(|p| same(&p.name, name) || (p.rank == Rank::Founder && (same(name, "ceo") || same(name, "founder"))))
 }
 
 #[cfg_attr(not(test), allow(dead_code))] // org.ts: for the MCP server's side, not the app's
@@ -83,7 +89,8 @@ fn boss_of<'a>(c: &'a Company, p: &Person) -> Option<&'a Person> {
     p.boss.as_deref().and_then(|b| person_by_id(c, b))
 }
 
-/// A person talks to their boss and to their own reports, nobody else.
+/// A person talks to their boss, their reports, the CEO, and teammates on the same floor.
+/// Cross-floor staff communication still routes through the CEO.
 pub fn can_message(c: &Company, from_id: &str, to_id: &str) -> bool {
     let (Some(from), Some(to)) = (person_by_id(c, from_id), person_by_id(c, to_id)) else {
         return false;
@@ -91,7 +98,13 @@ pub fn can_message(c: &Company, from_id: &str, to_id: &str) -> bool {
     if from.id == to.id {
         return false;
     }
-    from.boss.as_deref() == Some(&to.id) || to.boss.as_deref() == Some(&from.id)
+    if from.boss.as_deref() == Some(&to.id) || to.boss.as_deref() == Some(&from.id) {
+        return true;
+    }
+    if from.rank == Rank::Founder || to.rank == Rank::Founder {
+        return true;
+    }
+    from.floor.is_some() && from.floor == to.floor
 }
 
 /// Who a message goes to: `to` by name, or with no name the boss, else the reports.
@@ -218,8 +231,8 @@ pub fn validate_plan(c: &Company, plan: &JobPlan, roles: &[RoleDef]) -> Vec<Stri
     }
     // Someone hired with nothing to do would only wait.
     let reusing = plan.reuse.as_ref().is_some_and(|r| !r.is_empty());
-    if (!plan.hires.is_empty() || reusing) && plan.cards.is_empty() {
-        errors.push("It hires people but gives them no cards. Add the cards they will work on.".into());
+    if (!plan.hires.is_empty() || reusing) && plan.cards.is_empty() && plan.stages.is_empty() {
+        errors.push("It hires people but gives them no stages or cards. Add the stages they will work on.".into());
     }
     for card in &plan.cards {
         if !known.contains(&card.floor.as_str()) {
@@ -228,6 +241,7 @@ pub fn validate_plan(c: &Company, plan: &JobPlan, roles: &[RoleDef]) -> Vec<Stri
             errors.push(format!("Card \"{}\" is on floor {}, where nobody works: hire someone there.", card.title, card.floor));
         }
     }
+    validate_stages(c, plan, &known, &all, &mut errors);
     for floor in known {
         let hires: Vec<&Hire> = plan.hires.iter().filter(|h| h.floor == floor).collect();
         if hires.is_empty() {
@@ -236,17 +250,79 @@ pub fn validate_plan(c: &Company, plan: &JobPlan, roles: &[RoleDef]) -> Vec<Stri
         let now = floor_people(c, floor);
         let leads = now.iter().filter(|p| p.rank == Rank::Lead).count() + hires.iter().filter(|h| is_lead(&h.role)).count();
         let total = now.len() + hires.len();
-        if total >= 2 && leads == 0 {
-            errors.push(format!("Floor {floor} will have {total} people and needs a Lead: add a hire with role lead."));
-        }
         if leads > 1 {
             errors.push(format!("Floor {floor} can only have one Lead."));
         }
-        if total - leads > limits.people_per_lead as usize {
+        if leads > 0 && total - leads > limits.people_per_lead as usize {
             errors.push(format!("A Lead can have at most {} people.", limits.people_per_lead));
         }
     }
     errors
+}
+
+/// Validates a Mission's DAG stages: unique ids, valid floors/roles, valid dependencies, no cycles.
+fn validate_stages(c: &Company, plan: &JobPlan, known: &[&str], all: &[RoleDef], errors: &mut Vec<String>) {
+    if plan.stages.is_empty() {
+        return;
+    }
+    let role_known = |id: &str| id == FOUNDER_ID || id.eq_ignore_ascii_case("ceo") || all.iter().any(|r| r.id == id);
+    let mut ids: HashSet<&str> = HashSet::new();
+    for s in &plan.stages {
+        if s.id.trim().is_empty() {
+            errors.push("A stage has an empty id.".into());
+        } else if !ids.insert(s.id.as_str()) {
+            errors.push(format!("Stage {} appears twice in the plan.", s.id));
+        }
+        if s.title.trim().is_empty() {
+            errors.push(format!("Stage {} has no title.", s.id));
+        }
+        if !known.contains(&s.floor.as_str()) {
+            errors.push(format!("Stage \"{}\" is on unknown floor {}.", s.title, s.floor));
+        } else if floor_people(c, &s.floor).is_empty() && !plan.hires.iter().any(|h| h.floor == s.floor) {
+            errors.push(format!("Stage \"{}\" is on floor {}, where nobody works: hire someone there.", s.title, s.floor));
+        }
+        if !role_known(&s.role) {
+            errors.push(format!("Stage \"{}\" uses unknown role {}.", s.title, s.role));
+        }
+        if let Some(rev) = s.reviewer_role.as_deref().filter(|r| !r.trim().is_empty())
+            && !role_known(rev)
+        {
+            errors.push(format!("Stage \"{}\" uses unknown reviewerRole {}.", s.title, rev));
+        }
+    }
+    // Check dependency references and cycle freedom via Kahn's algorithm.
+    let mut indegree: HashMap<&str, usize> = ids.iter().map(|&id| (id, 0)).collect();
+    let mut edges: HashMap<&str, Vec<&str>> = HashMap::new();
+    for s in &plan.stages {
+        for dep in &s.depends_on {
+            if !ids.contains(dep.as_str()) {
+                errors.push(format!("Stage {} depends on unknown stage {}.", s.id, dep));
+            } else if dep == &s.id {
+                errors.push(format!("Stage {} cannot depend on itself.", s.id));
+            } else {
+                *indegree.entry(s.id.as_str()).or_default() += 1;
+                edges.entry(dep.as_str()).or_default().push(s.id.as_str());
+            }
+        }
+    }
+    let mut queue: VecDeque<&str> = indegree.iter().filter(|(_, d)| **d == 0).map(|(&id, _)| id).collect();
+    let mut visited = 0usize;
+    while let Some(id) = queue.pop_front() {
+        visited += 1;
+        if let Some(nexts) = edges.get(id) {
+            for &n in nexts {
+                if let Some(d) = indegree.get_mut(n) {
+                    *d -= 1;
+                    if *d == 0 {
+                        queue.push_back(n);
+                    }
+                }
+            }
+        }
+    }
+    if visited < ids.len() {
+        errors.push("Mission stages contain a dependency cycle.".into());
+    }
 }
 
 /// The company with a plan's hires in it, and who they are. Leads come first and take

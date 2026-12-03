@@ -105,16 +105,30 @@ export function floorDir(root: string, id: string, floor: string): string {
   return f.dir;
 }
 
+const stageSchema = z.object({
+  id: z.string().describe("Short unique stage id, like research, design, build, qa"),
+  floor: z.string(),
+  title: z.string(),
+  role: z.string().describe("Specialist role id, like researcher, designer, developer, qa, marketing"),
+  desc: z.string().optional(),
+  dependsOn: z.array(z.string()).optional().describe("Stage ids that must complete before this stage starts"),
+  inputArtifacts: z.array(z.string()).optional(),
+  outputArtifact: z.string().optional().describe("Path to the deliverable file produced by this stage"),
+  reviewerRole: z.string().optional().describe("Independent reviewer role id, such as qa or founder"),
+  assignee: z.string().optional().describe("Existing specialist name, or omit to match by role"),
+});
+
 const planSchema = {
-  job: z.string().describe("The job id, like J-0142"),
+  job: z.string().describe("The job / mission id, like J-0142"),
   summary: z.string().describe("What will be done, in two lines, for the owner to read"),
   cards: z.array(z.object({
     floor: z.string(),
     title: z.string(),
     desc: z.string(),
     checklist: z.array(z.string()),
-    assignee: z.string().optional().describe("Name of an existing person, or omit for the Lead to choose"),
-  })),
+    assignee: z.string().optional().describe("Name of an existing person, or omit to match by role"),
+  })).optional().default([]),
+  stages: z.array(stageSchema).optional().describe("Preferred: discipline-owned Mission pipeline stages with dependencies and handoffs"),
   hires: z.array(z.object({ role: z.string(), floor: z.string() })),
   tokenCap: z.number().int().positive().optional(),
   newRoles: z.array(z.object({
@@ -124,6 +138,32 @@ const planSchema = {
     prompt: z.string().describe("What this person does and how, at least three sentences. The owner reads it before approving."),
   })).optional().describe("Roles to create when none fits. Staff only, saved only if the owner approves; hire them in hires by id."),
 };
+
+function readMissions(root: string, jobId?: string): unknown {
+  const dir = path.join(root, "missions");
+  if (!fs.existsSync(dir)) return jobId ? { error: `Mission ${jobId} not found.` } : [];
+  if (jobId) {
+    const file = path.join(dir, jobId, "mission.json");
+    if (!fs.existsSync(file)) throw new Error(`Mission ${jobId} not found.`);
+    return parseOwned<unknown>(fs.readFileSync(file, "utf8"));
+  }
+  const out: unknown[] = [];
+  for (const name of fs.readdirSync(dir).sort()) {
+    const file = path.join(dir, name, "mission.json");
+    if (!fs.existsSync(file)) continue;
+    try {
+      const m = parseOwned<{ jobId: string; title: string; summary: string; stages?: Array<{ id: string; role: string; status: string; assigneeName?: string; outputArtifact?: string }>; feed?: unknown[] }>(fs.readFileSync(file, "utf8"));
+      out.push({
+        jobId: m.jobId,
+        title: m.title,
+        summary: m.summary,
+        stages: m.stages?.map((s) => ({ id: s.id, role: s.role, status: s.status, assignee: s.assigneeName, artifact: s.outputArtifact })) ?? [],
+        recentFeed: (m.feed ?? []).slice(-6),
+      });
+    } catch { /* skip unreadable mission */ }
+  }
+  return out;
+}
 
 type Reply = { content: { type: "text"; text: string }[]; isError?: boolean };
 const reply = (fn: () => unknown): Reply => {
@@ -148,17 +188,70 @@ export function registerCompanyTools(server: McpServer, personId: string, root =
   }, async () => reply(() => readRoles(root).map(({ id, title, department, skills }) => ({ id, title, department, skills }))));
 
   server.registerTool("job_plan", {
-    description: "Founder only: send a plan for the owner to approve. Hires happen only after approval.",
+    description: "CEO only: send a Mission plan (stages + hires) for the owner to approve. Hires and pipeline execution start only after approval.",
     inputSchema: planSchema,
-  }, async ({ job, summary, cards, hires, tokenCap, newRoles }) =>
-    reply(() => { planAsFounder(root, personId, job, { summary, cards, hires, tokenCap, newRoles }, Date.now()); return "plan sent, wait for the answer"; }));
+  }, async ({ job, summary, cards, stages, hires, tokenCap, newRoles }) =>
+    reply(() => { planAsFounder(root, personId, job, { summary, cards: cards ?? [], stages, hires, tokenCap, newRoles }, Date.now()); return "plan sent, wait for the owner's approval"; }));
 
   server.registerTool("job_finish", {
-    description: "Founder only: report a job finished so the owner can review and merge it. If a job needs no work, call this while it is planning with the reason as the summary: it closes with nothing to merge.",
+    description: "CEO only: report a Mission finished so the owner can review and merge it. If an ask needs no work, call this while planning with your answer as the summary.",
     inputSchema: { job: z.string(), summary: z.string() },
   }, async ({ job, summary }) => reply(() => {
     founderOnly(company(root), personId);
     queueRequest(root, { type: "job-done", ts: Date.now(), from: personId, job, summary });
     return "reported to the owner";
+  }));
+
+  server.registerTool("mission_status", {
+    description: "Read the Mission pipeline stages, handoffs, artifacts, and recent Team Feed. Pass job for one Mission in full, or omit for all active Missions.",
+    inputSchema: { job: z.string().optional().describe("Mission id, like J-0001") },
+  }, async ({ job }) => reply(() => readMissions(root, job)));
+
+  server.registerTool("team_post", {
+    description: "Post a decision, question, or update to the shared Mission room feed so teammates and the CEO stay aligned.",
+    inputSchema: {
+      job: z.string().describe("Mission id, like J-0001"),
+      text: z.string().describe("Concise update, question, or decision"),
+      stage: z.string().optional().describe("Optional stage id"),
+      artifact: z.string().optional().describe("Optional related file path"),
+    },
+  }, async ({ job, text, stage, artifact }) => reply(() => {
+    company(root);
+    const trimmed = text.trim();
+    if (!trimmed) throw new Error("text must not be empty");
+    queueRequest(root, { type: "team-post", ts: Date.now(), from: personId, job, stage, text: trimmed, artifact });
+    return "posted to mission feed";
+  }));
+
+  server.registerTool("stage_submit", {
+    description: "Specialist: submit your completed Mission stage with a concise handoff (<=300 words) and deliverable path. Automatically wakes QA/Reviewer or the next specialist stage.",
+    inputSchema: {
+      job: z.string().describe("Mission id, like J-0001"),
+      stage: z.string().describe("Stage id from mission_status"),
+      handoff: z.string().describe("Concise handoff summary (what changed, key decisions, verification run)"),
+      artifact: z.string().optional().describe("Path to the produced deliverable file"),
+    },
+  }, async ({ job, stage, handoff, artifact }) => reply(() => {
+    company(root);
+    const trimmed = handoff.trim();
+    if (!trimmed) throw new Error("handoff must not be empty");
+    queueRequest(root, { type: "stage-submit", ts: Date.now(), from: personId, job, stage, handoff: trimmed, artifact });
+    return `submitted stage ${stage}; downstream reviewer or next specialist will be notified`;
+  }));
+
+  server.registerTool("stage_verdict", {
+    description: "QA / Reviewer: submit an independent pass or fail verdict with concrete evidence for a stage in review.",
+    inputSchema: {
+      job: z.string().describe("Mission id, like J-0001"),
+      stage: z.string().describe("Stage id under review"),
+      pass: z.boolean().describe("true if acceptance criteria pass with evidence, false to return for fixes"),
+      notes: z.string().describe("Evidence of checks run, or exact file + reproduction steps on failure"),
+    },
+  }, async ({ job, stage, pass, notes }) => reply(() => {
+    company(root);
+    const trimmed = notes.trim();
+    if (!trimmed) throw new Error("notes must not be empty");
+    queueRequest(root, { type: "stage-verdict", ts: Date.now(), from: personId, job, stage, pass, notes: trimmed });
+    return pass ? `verdict PASS recorded for ${stage}` : `verdict FAIL recorded for ${stage}; author notified`;
   }));
 }

@@ -20,6 +20,10 @@ fn role() -> RoleDef {
         look: look(),
         prompt: "You are the marketer.".into(),
         skills: vec!["campaign-brief".into()],
+        mcp_servers: vec![],
+        writable_paths: vec![],
+        handoff_template: None,
+        memory: None,
     }
 }
 
@@ -59,7 +63,7 @@ fn compose_prompt_puts_the_ranks_laws_the_role_and_the_persons_place_in_one_prom
     for part in [STAFF_LAWS, "You are the marketer.", "Vy", "Founder", "gcare"] {
         assert!(text.contains(part), "{part}");
     }
-    assert_eq!(text, format!("{STAFF_LAWS}\n\nYour name is Vy. Your boss is Founder. You work on the gcare floor.\n\nYou are the marketer."));
+    assert!(text.contains("Your name is Vy. Your role is Marketing (Marketing). You report to Founder. You work on the gcare project floor."), "{text}");
 }
 
 #[test]
@@ -69,7 +73,7 @@ fn compose_prompt_picks_the_laws_by_rank() {
     let founder = Person { rank: Rank::Founder, floor: None, boss: None, ..person() };
     let text = compose_prompt(&founder, &role(), &company());
     assert!(text.contains(FOUNDER_LAWS));
-    assert!(text.contains("Your name is Vy. You answer only to the person who owns the company.\n\n"));
+    assert!(text.contains("You answer only to the person who owns the company.\n\n"), "{text}");
 }
 
 #[test]
@@ -96,20 +100,22 @@ fn the_founders_laws_say_a_new_role_goes_in_the_plan_for_the_owner_to_read() {
 }
 
 #[test]
-fn what_the_founder_is_told_about_open_jobs_says_company_status_lists_them() {
-    assert!(FOUNDER_LAWS.contains("company_status lists every open job"));
+fn what_the_founder_is_told_about_open_jobs_says_company_status_and_mission_status() {
+    assert!(FOUNDER_LAWS.contains("company_status"));
+    assert!(FOUNDER_LAWS.contains("mission_status"));
 }
 
 #[test]
 fn what_the_founder_is_told_about_a_job_with_nothing_to_do_says_to_tell_the_owner_with_job_finish() {
-    let at = FOUNDER_LAWS.find("If a job needs no work").unwrap();
+    let at = FOUNDER_LAWS.find("needs no work").unwrap();
     assert!(FOUNDER_LAWS[at..].contains("job_finish"));
 }
 
 #[test]
-fn what_a_lead_is_told_about_their_own_cards_says_to_pass_the_job_to_card_add() {
-    let at = LEAD_LAWS.find("card_add").unwrap();
-    assert!(LEAD_LAWS[at..].contains("job"));
+fn what_a_specialist_is_told_includes_stage_submit_and_team_post() {
+    assert!(STAFF_LAWS.contains("stage_submit"));
+    assert!(STAFF_LAWS.contains("team_post"));
+    assert!(STAFF_LAWS.contains("stage_verdict"));
 }
 
 // founderFolder
@@ -318,5 +324,50 @@ fn compose_prompt_takes_an_empty_boss_or_floor_name_for_none() {
     c.people[0].name = String::new();
     c.floors[0].name = String::new();
     let text = compose_prompt(&person(), &role(), &c);
-    assert!(text.contains("\n\nYour name is Vy. You answer only to the person who owns the company.\n\n"), "{text}");
+    assert!(text.contains("Your name is Vy. Your role is Marketing (Marketing). You answer only to the person who owns the company.\n\n"), "{text}");
+}
+
+#[test]
+fn compose_prompt_includes_role_memory_and_writable_paths() {
+    let r = RoleDef {
+        writable_paths: vec!["docs/**".into()],
+        memory: Some("Always cite file paths.".into()),
+        ..role()
+    };
+    let text = compose_prompt(&person(), &r, &company());
+    assert!(text.contains("Writable file scope for your specialty: docs/**"), "{text}");
+    assert!(text.contains("Always cite file paths."), "{text}");
+}
+
+#[test]
+fn mcp_config_for_merges_only_requested_specialist_servers() {
+    let mut host = serde_json::Map::new();
+    host.insert("playwright".into(), json!({"command": "npx", "args": ["playwright-mcp"]}));
+    host.insert("stitch".into(), json!({"command": "npx", "args": ["stitch-mcp"]}));
+    host.insert("unused".into(), json!({"command": "npx", "args": ["unused"]}));
+    let out: Value = serde_json::from_str(&mcp_config_for("s.mjs", &["playwright".into()], &host)).unwrap();
+    let map = out["mcpServers"].as_object().unwrap();
+    assert!(map.contains_key("bytehive"));
+    assert!(map.contains_key("playwright"));
+    assert!(!map.contains_key("stitch"));
+    assert!(!map.contains_key("unused"));
+}
+
+#[test]
+fn cli_launch_supports_codex_and_antigravity_role_packs() {
+    let root = tempfile::tempdir().unwrap();
+    let ws = tempfile::tempdir().unwrap();
+    let p = person();
+    let r = role();
+    let server = std::path::Path::new("C:/bytehive/mcp.mjs");
+    let f = person_files(root.path(), &p, &r, &company(), server).unwrap();
+
+    let (codex_args, codex_env) = cli_launch("codex", ws.path().to_str().unwrap(), root.path(), &p, &r, &f, server, "C:\\Users\\t");
+    assert!(codex_args.iter().any(|a| a.starts_with("developer_instructions=")), "{codex_args:?}");
+    assert!(codex_args.iter().any(|a| a.contains("mcp_servers.bytehive.command")), "{codex_args:?}");
+    assert!(codex_env.iter().any(|(k, v)| k == "BYTEHIVE_AGENT_ID" && v == "p1"));
+
+    let (_agy_args, agy_env) = cli_launch("agy", ws.path().to_str().unwrap(), root.path(), &p, &r, &f, server, "C:\\Users\\t");
+    assert!(ws.path().join(".agents/rules/bytehive.md").is_file());
+    assert!(agy_env.iter().any(|(k, v)| k == "BYTEHIVE_AGENT_ID" && v == "p1"));
 }

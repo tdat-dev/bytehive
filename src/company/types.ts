@@ -57,6 +57,10 @@ export interface RoleDef {
   look: Look;
   prompt: string;
   skills: string[]; // folder names under the role's skills/
+  mcpServers?: string[];
+  writablePaths?: string[];
+  handoffTemplate?: string;
+  memory?: string;
 }
 
 export interface Hire { role: string; floor: string }
@@ -69,12 +73,26 @@ export interface PlanCard {
   assignee?: string; // Person name, an existing person or left for the Lead
 }
 
-/** A role the Founder drafts in a plan. The rest of a RoleDef is the app's to set. */
+export interface PlanStage {
+  id: string;
+  floor: string;
+  title: string;
+  role: string;
+  desc?: string;
+  dependsOn?: string[];
+  inputArtifacts?: string[];
+  outputArtifact?: string;
+  reviewerRole?: string;
+  assignee?: string;
+}
+
+/** A role the CEO drafts in a plan. The rest of a RoleDef is the app's to set. */
 export interface NewRole { id: string; title: string; department: string; prompt: string }
 
 export interface JobPlan {
   summary: string;
   cards: PlanCard[];
+  stages?: PlanStage[];
   hires: Hire[];
   tokenCap?: number;
   newRoles?: NewRole[]; // saved only when the owner approves the plan
@@ -99,4 +117,7 @@ export interface Job {
 export type CompanyRequest =
   | { type: "message"; ts: number; from: string; to: string | null; message: string }
   | { type: "plan"; ts: number; from: string; job: string; plan: JobPlan }
-  | { type: "job-done"; ts: number; from: string; job: string; summary: string };
+  | { type: "job-done"; ts: number; from: string; job: string; summary: string }
+  | { type: "team-post"; ts: number; from: string; job: string; stage?: string; text: string; artifact?: string }
+  | { type: "stage-submit"; ts: number; from: string; job: string; stage: string; handoff: string; artifact?: string }
+  | { type: "stage-verdict"; ts: number; from: string; job: string; stage: string; pass: boolean; notes: string };

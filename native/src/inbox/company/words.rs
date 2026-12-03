@@ -6,34 +6,39 @@ use supervise::ask::AskKind;
 use supervise::task_state::{TaskState, TaskStatus};
 
 pub(super) const NEEDS_YOU: &str = "Needs you";
-pub(super) const JOBS: &str = "Jobs";
+pub(super) const JOBS: &str = "Missions";
 pub(super) const JOBS_META: &str = "Tokens used of the cap";
 pub(super) const NOTHING_NEEDS_YOU: &str = "Nothing needs you.";
-pub(super) const NO_JOB: &str = "No job is running.";
-pub(super) const RESUME_DETAIL: &str = "Its people stopped when ByteHive closed. Resume starts them again.";
+pub(super) const NO_JOB: &str = "No mission is running.";
+pub(super) const RESUME_DETAIL: &str = "Its team stopped when ByteHive closed. Resume starts them again.";
 
 pub(super) fn resume_title(job: &str) -> String {
     format!("Nobody is at work on: {}", clip(job))
 }
 pub(super) const STARTING: &str = "Starting...";
-pub(super) const GIVE_JOB: &str = "Give the Founder a job";
-pub(super) const SEND: &str = "Send";
+pub(super) const GIVE_JOB: &str = "Message the CEO";
+pub(super) const SEND: &str = "Send to CEO";
+pub(super) const SEND_SOLO: &str = "Run 1 Agent";
 pub(super) const SEND_HINT: &str = "Enter sends. Shift+Enter starts a new line.";
 pub(super) const WHY_LABEL: &str = "Why send it back?";
-pub(super) const WHY_HINT: &str = "For example: fewer hires, and leave QA for later";
-pub(super) const NOTE_NEEDED: &str = "Send back needs a note. To approve instead, close the note. To drop the job, use Cancel job in its menu.";
+pub(super) const WHY_HINT: &str = "For example: fewer hires, skip marketing for now";
+pub(super) const NOTE_NEEDED: &str = "Send back needs a note. To approve instead, close the note. To drop the mission, use Cancel in its menu.";
 pub(super) const CLOSE_NOTE: &str = "Close the note";
 pub(super) const DETAILS: &str = "Details";
-pub(super) const KEEP_JOB: &str = "Keep job";
-pub(super) const COMPANY: &str = "Company";
-pub(super) const NOBODY_HERE: &str = "Nobody works here yet.";
+pub(super) const KEEP_JOB: &str = "Keep mission";
+pub(super) const COMPANY: &str = "Team";
+pub(super) const NOBODY_HERE: &str = "No specialists hired on this project yet.";
 pub(super) const SOMETHING_WRONG: &str = "Something went wrong.";
-pub(super) const INBOX_TIP: &str = "Inbox (Ctrl+Shift+O)";
-pub(super) const BACK_TIP: &str = "Back to the Company (Ctrl+Shift+O)";
-pub(super) const INBOX: &str = "Inbox";
-pub(super) const LOCKED: &str = "The Company is running in another ByteHive window.";
-/// Examples for an empty box: what a first job can sound like.
-pub(super) const EXAMPLES: [&str; 3] = ["Add a pricing page", "Fix the login", "Write the docs"];
+pub(super) const INBOX_TIP: &str = "Solo terminals (Ctrl+Shift+O)";
+pub(super) const BACK_TIP: &str = "Back to Team Workspace (Ctrl+Shift+O)";
+pub(super) const INBOX: &str = "Terminals";
+pub(super) const LOCKED: &str = "ByteHive Team is running in another window.";
+/// Examples for an empty box: real multi-specialist missions for the CEO.
+pub(super) const EXAMPLES: [&str; 3] = [
+    "Research, design, build, and QA a new landing page",
+    "Audit this codebase, fix top bugs, and verify with QA",
+    "Plan a product launch: research, positioning, and copy pack",
+];
 /// What Add 1M tokens adds to a paused Job's cap.
 pub(super) const RAISE_BY: u64 = 1_000_000;
 
@@ -86,14 +91,14 @@ pub(super) fn grouped(n: u64) -> String {
 
 /// The whole plan as one sentence: it reads as a proposal, and the list stays folded under it.
 pub(super) fn plan_sentence(p: &PlanDetail) -> String {
-    let cards: usize = p.floors.iter().map(|f| f.cards.len()).sum();
+    let items: usize = p.floors.iter().map(|f| f.cards.len()).sum();
     let wants = if p.hires.is_empty() {
-        "The Founder wants to do this with the people you have".to_string()
+        "The CEO wants to run this with your current team".to_string()
     } else {
         let hires: Vec<String> = p.hires.iter().map(|h| with_article(h)).collect();
-        format!("The Founder wants to hire {}", listed(&hires))
+        format!("The CEO wants to hire {}", listed(&hires))
     };
-    format!("{wants}, {}, up to {} tokens.", plural(cards as u64, "card"), tokens_short(p.token_cap))
+    format!("{wants}, {}, up to {} tokens.", plural(items as u64, "stage"), tokens_short(p.token_cap))
 }
 
 /// The plan in full, as the Details list reads it: (term, text, a prompt to keep as written).

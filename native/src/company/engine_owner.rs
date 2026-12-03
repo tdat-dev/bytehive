@@ -211,7 +211,21 @@ impl Engine {
         self.place_cards(host, &job);
         let starting: Vec<_> = r.hired.iter().chain(r.reused.iter()).cloned().collect();
         failed.extend(self.start_hires(host, &starting));
-        self.run(host, report_failures(r.effects, &failed));
+        let mut effects = report_failures(r.effects, &failed);
+        if let Some(plan) = job.plan.as_ref().filter(|p| !p.stages.is_empty())
+            && let Some(company) = self.state.as_ref().map(|s| s.company.clone())
+        {
+            let now = host.now_ms().max(0) as u64;
+            let mission = super::super::mission::from_plan(&job, plan, &company, now);
+            super::super::mission::persist_everywhere(&self.root, &company, &mission);
+            for w in super::super::mission::initial_wakes(&mission) {
+                let text = super::people::format_stage_wake(&job.id, &w);
+                effects.push(super::super::reduce::Effect::Deliver { person_id: w.person_id, text });
+            }
+            self.missions.insert(job.id.clone(), mission);
+            self.changed();
+        }
+        self.run(host, effects);
         self.take_done(host);
         Ok(())
     }

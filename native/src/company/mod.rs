@@ -10,6 +10,7 @@ pub mod host;
 pub mod launch;
 pub mod laws;
 pub mod lock;
+pub mod mission;
 pub mod needs;
 pub mod org;
 pub mod reduce;

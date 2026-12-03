@@ -1,7 +1,7 @@
 {
   "id": "marketing",
-  "title": "Marketing",
-  "department": "Marketing",
+  "title": "Marketing Strategist",
+  "department": "Growth",
   "rank": "staff",
   "cli": "claude",
   "denyTools": [],
@@ -12,5 +12,14 @@
   },
   "skills": [
     "campaign-brief"
-  ]
+  ],
+  "mcpServers": [
+    "playwright"
+  ],
+  "writablePaths": [
+    "docs/**",
+    "marketing/**",
+    ".bytehive/missions/**"
+  ],
+  "handoffTemplate": "## Target Audience & Positioning\n- Buyer persona and core value proposition\n## Channel Plan & Metrics\n- Channels, cadence, and measurable success targets\n## Brief for Copywriter / Designer\n- Exact assets needed next"
 }

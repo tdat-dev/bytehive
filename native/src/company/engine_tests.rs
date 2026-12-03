@@ -360,5 +360,5 @@ fn tells_the_founder_a_plan_that_hires_with_no_cards_is_refused() {
     t.clear_said();
     t.plan("J-0001", &JobPlan { cards: Vec::new(), ..hiring("marketing", "a") });
     assert_eq!(t.job(0).status, JobStatus::Planning);
-    assert!(t.said_all().contains("Plan for J-0001 refused: It hires people but gives them no cards. Add the cards they will work on."), "{:?}", t.said());
+    assert!(t.said_all().contains("Plan for J-0001 refused: It hires people but gives them no stages or cards. Add the stages they will work on."), "{:?}", t.said());
 }

@@ -29,6 +29,10 @@ fn role(id: &str, title: &str, department: &str, shirt: &str, prop: &str, rank: 
         look: Look { shirt: shirt.into(), hair: "#2a2e3a".into(), prop: prop.into(), ..Default::default() },
         prompt: String::new(),
         skills: vec![],
+        mcp_servers: vec![],
+        writable_paths: vec![],
+        handoff_template: None,
+        memory: None,
     }
 }
 
@@ -92,6 +96,7 @@ fn plan() -> JobPlan {
     JobPlan {
         summary: "Split the work between the two teams.".into(),
         cards: vec![card("bytehive", "Add the price table"), card("bytehive", "Link each plan to sign-up"), card("gcare", "Write the pricing FAQ")],
+        stages: vec![],
         hires: vec![Hire { role: "designer".into(), floor: "gcare".into() }],
         token_cap: None,
         new_roles: None,

@@ -16,11 +16,11 @@
 //! tests fail if any CLI loses one. Measured 2026-11-21: docs/superpowers/specs/
 //! 2026-11-21-agent-harness.md.
 
-mod antigravity;
-mod codex;
+pub(crate) mod antigravity;
+pub(crate) mod codex;
 mod globals;
 mod jsonedit;
-mod opencode;
+pub(crate) mod opencode;
 
 use std::path::{Path, PathBuf};
 

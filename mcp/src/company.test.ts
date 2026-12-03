@@ -67,9 +67,42 @@ describe("company MCP", () => {
     expect(() => sendAsMember(root, "founder", undefined, "hi", 5)).toThrow(/nobody/);
     expect(fs.existsSync(path.join(root, "requests.jsonl"))).toBe(false);
   });
-  it("refuses a skip level message and queues nothing", () => {
-    expect(() => sendAsMember(root, "d1", "Founder", "hi", 5)).toThrow(/Hai/);
+  it("allows direct messaging to CEO and same-floor peers, while refusing cross-floor staff", () => {
+    const at = path.join(root, "company.json");
+    const peer = { id: "d2", name: "Minh", role: "developer", rank: "staff", floor: "a", boss: "founder", cli: "claude", look };
+    const other = { id: "d3", name: "Vy", role: "developer", rank: "staff", floor: "b", boss: "founder", cli: "claude", look };
+    fs.writeFileSync(at, JSON.stringify({
+      version: 1,
+      floors: [{ id: "a", dir: "D:\\a", name: "a" }, { id: "b", dir: "D:\\b", name: "b" }],
+      people: [...people, peer, other],
+      limits,
+      nextJob: 1,
+    }));
+    expect(() => sendAsMember(root, "d1", "Vy", "hi", 5)).toThrow(/Hai/);
     expect(fs.existsSync(path.join(root, "requests.jsonl"))).toBe(false);
+    expect(sendAsMember(root, "d1", "Minh", "check API", 6)).toContain("Minh");
+    expect(sendAsMember(root, "d1", "Founder", "escalate", 7)).toContain("Founder");
+  });
+  it("accepts a 2-tier specialist stage pipeline without a Lead and rejects cycles", () => {
+    const good = {
+      summary: "Design and build",
+      cards: [],
+      stages: [
+        { id: "s1", floor: "a", title: "Spec", role: "developer", outputArtifact: "docs/spec.md" },
+        { id: "s2", floor: "a", title: "Build", role: "developer", dependsOn: ["s1"], reviewerRole: "founder" },
+      ],
+      hires: [{ role: "developer", floor: "a" }, { role: "developer", floor: "a" }],
+    };
+    planAsFounder(root, "founder", "J-0002", good, 8);
+    expect(lines()[0]).toMatchObject({ type: "plan", job: "J-0002" });
+    const cyclic = {
+      ...good,
+      stages: [
+        { id: "s1", floor: "a", title: "A", role: "developer", dependsOn: ["s2"] },
+        { id: "s2", floor: "a", title: "B", role: "developer", dependsOn: ["s1"] },
+      ],
+    };
+    expect(() => planAsFounder(root, "founder", "J-0003", cyclic, 9)).toThrow(/cycle/i);
   });
   it("only lets the Founder plan, and validates the plan", () => {
     const plan = { summary: "s", cards: [], hires: [{ role: "developer", floor: "a" }] };

@@ -10,7 +10,7 @@ export const parseOwned = <T>(text: string): T => JSON.parse(text.replace(/^﻿/
 
 export function emptyCompany(): Company {
   const founder: Person = {
-    id: FOUNDER_ID, name: "Founder", role: "founder", rank: "founder", floor: null, boss: null,
+    id: FOUNDER_ID, name: "CEO", role: "founder", rank: "founder", floor: null, boss: null,
     cli: "claude", look: { shirt: "#f5b83d", hair: "#2a2e3a", prop: "none" },
   };
   return { version: 1, floors: [], people: [founder], limits: { ...DEFAULT_LIMITS }, nextJob: 1 };
@@ -40,15 +40,18 @@ export function floorId(name: string, taken: string[]): string {
 }
 
 export const personById = (c: Company, id: string) => c.people.find((p) => p.id === id);
-export const personByName = (c: Company, name: string) => c.people.find((p) => same(p.name, name));
+export const personByName = (c: Company, name: string) =>
+  c.people.find((p) => same(p.name, name) || (p.rank === "founder" && (same(name, "ceo") || same(name, "founder"))));
 export const reportsOf = (c: Company, id: string) => c.people.filter((p) => p.boss === id);
 
-/** A person talks to their boss and to their own reports, nobody else. */
+/** A person talks to their boss, their reports, the CEO, and teammates on the same floor. */
 export function canMessage(c: Company, fromId: string, toId: string): boolean {
   const from = personById(c, fromId);
   const to = personById(c, toId);
   if (!from || !to || from.id === to.id) return false;
-  return from.boss === to.id || to.boss === from.id;
+  if (from.boss === to.id || to.boss === from.id) return true;
+  if (from.rank === "founder" || to.rank === "founder") return true;
+  return from.floor !== null && from.floor === to.floor;
 }
 
 export function resolveTargets(c: Company, fromId: string, to: string | null): { people: Person[] } | { error: string } {
@@ -109,15 +112,54 @@ export function validatePlan(c: Company, plan: JobPlan, roles: RoleDef[]): strin
       errors.push(`Card "${card.title}" is on floor ${card.floor}, where nobody works: hire someone there.`);
     }
   }
+  const stages = plan.stages ?? [];
+  const roleKnown = (id: string) => id === FOUNDER_ID || id.toLowerCase() === "ceo" || Boolean(roleOf(id));
+  const stageIds = new Set<string>();
+  for (const s of stages) {
+    if (!s.id.trim()) errors.push("A stage has an empty id.");
+    else if (stageIds.has(s.id)) errors.push(`Stage ${s.id} appears twice in the plan.`);
+    else stageIds.add(s.id);
+    if (!s.title.trim()) errors.push(`Stage ${s.id} has no title.`);
+    if (!known.has(s.floor)) errors.push(`Stage "${s.title}" is on unknown floor ${s.floor}.`);
+    else if (!floorPeople(c, s.floor).length && !plan.hires.some((h) => h.floor === s.floor)) {
+      errors.push(`Stage "${s.title}" is on floor ${s.floor}, where nobody works: hire someone there.`);
+    }
+    if (!roleKnown(s.role)) errors.push(`Stage "${s.title}" uses unknown role ${s.role}.`);
+    if (s.reviewerRole?.trim() && !roleKnown(s.reviewerRole)) errors.push(`Stage "${s.title}" uses unknown reviewerRole ${s.reviewerRole}.`);
+  }
+  const indeg = new Map<string, number>();
+  const edges = new Map<string, string[]>();
+  for (const id of stageIds) indeg.set(id, 0);
+  for (const s of stages) {
+    for (const dep of s.dependsOn ?? []) {
+      if (!stageIds.has(dep)) errors.push(`Stage ${s.id} depends on unknown stage ${dep}.`);
+      else if (dep === s.id) errors.push(`Stage ${s.id} cannot depend on itself.`);
+      else {
+        indeg.set(s.id, (indeg.get(s.id) ?? 0) + 1);
+        edges.set(dep, [...(edges.get(dep) ?? []), s.id]);
+      }
+    }
+  }
+  const q: string[] = [...indeg.entries()].filter(([, d]) => d === 0).map(([id]) => id);
+  let visited = 0;
+  while (q.length) {
+    const id = q.shift()!;
+    visited += 1;
+    for (const n of edges.get(id) ?? []) {
+      const next = (indeg.get(n) ?? 1) - 1;
+      indeg.set(n, next);
+      if (next === 0) q.push(n);
+    }
+  }
+  if (visited < stageIds.size) errors.push("Mission stages contain a dependency cycle.");
   for (const floor of known) {
     const hires = plan.hires.filter((h) => h.floor === floor);
     if (!hires.length) continue;
     const now = floorPeople(c, floor);
     const leads = now.filter((p) => p.rank === "lead").length + hires.filter((h) => roleOf(h.role)?.rank === "lead").length;
     const total = now.length + hires.length;
-    if (total >= 2 && leads === 0) errors.push(`Floor ${floor} will have ${total} people and needs a Lead: add a hire with role lead.`);
     if (leads > 1) errors.push(`Floor ${floor} can only have one Lead.`);
-    if (total - leads > c.limits.peoplePerLead) errors.push(`A Lead can have at most ${c.limits.peoplePerLead} people.`);
+    if (leads > 0 && total - leads > c.limits.peoplePerLead) errors.push(`A Lead can have at most ${c.limits.peoplePerLead} people.`);
   }
   return errors;
 }

@@ -1,7 +1,7 @@
 {
   "id": "founder",
-  "title": "Founder",
-  "department": "Management",
+  "title": "CEO",
+  "department": "Executive",
   "rank": "founder",
   "cli": "claude",
   "denyTools": [
@@ -17,5 +17,7 @@
     "hair": "#2a2e3a",
     "prop": "none"
   },
-  "skills": []
+  "skills": [],
+  "mcpServers": [],
+  "handoffTemplate": "Summary of mission goal, selected specialists, stage pipeline order, and owner approval points."
 }

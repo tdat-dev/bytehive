@@ -10,5 +10,15 @@
     "hair": "#2a2e3a",
     "prop": "book"
   },
-  "skills": []
+  "skills": [
+    "research-brief"
+  ],
+  "mcpServers": [
+    "playwright"
+  ],
+  "writablePaths": [
+    "docs/**",
+    ".bytehive/missions/**"
+  ],
+  "handoffTemplate": "## Key Findings\n- Verified facts with sources\n## Constraints & Risks\n- What downstream Design/Dev must respect\n## Recommended Direction\n- Concrete option and why"
 }

@@ -67,11 +67,25 @@ fn plan_detail(plan: &JobPlan, limit: u64, names: &Names) -> PlanDetail {
             floors.push(&c.floor);
         }
     }
+    for s in &plan.stages {
+        if !floors.contains(&s.floor.as_str()) {
+            floors.push(&s.floor);
+        }
+    }
     PlanDetail {
         hires: plan.hires.iter().map(|h| format!("{} on {}", role_title(&h.role), floor_name(&h.floor))).collect(),
         floors: floors
             .into_iter()
-            .map(|f| FloorCards { floor: floor_name(f), cards: plan.cards.iter().filter(|c| c.floor == f).map(|c| c.title.clone()).collect() })
+            .map(|f| {
+                let mut items: Vec<String> = plan
+                    .stages
+                    .iter()
+                    .filter(|s| s.floor == f)
+                    .map(|s| format!("{} ({})", s.title, role_title(&s.role)))
+                    .collect();
+                items.extend(plan.cards.iter().filter(|c| c.floor == f).map(|c| c.title.clone()));
+                FloorCards { floor: floor_name(f), cards: items }
+            })
             .collect(),
         token_cap: plan_cap(plan, limit),
         new_roles,
@@ -121,7 +135,12 @@ pub fn needs_you(jobs: &[Job], alerts: &[Alert], names: &Names, merged: impl Fn(
     };
     for j in jobs {
         if let (JobStatus::AwaitingPlan, Some(plan)) = (&j.status, &j.plan) {
-            let detail = format!("{} {}, {}.", plan.summary, plural(plan.cards.len(), "card"), plural(plan.hires.len(), "hire"));
+            let work = if !plan.stages.is_empty() {
+                plural(plan.stages.len(), "stage")
+            } else {
+                plural(plan.cards.len(), "card")
+            };
+            let detail = format!("{} {}, {}.", plan.summary, work, plural(plan.hires.len(), "hire"));
             let title = format!("Approve plan: {}", j.title);
             rows.push(NeedRow { plan: Some(plan_detail(plan, j.token_cap, names)), ..row(format!("plan-{}", j.id), NeedKind::Plan, j, title, detail) });
         }

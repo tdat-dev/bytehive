@@ -82,13 +82,13 @@ const PRIMARY: RowLook = RowLook { goes: true, primary: true, asking: false, sho
 #[test]
 fn plan_sentence_says_an_before_a_vowel() {
     let p = PlanDetail { hires: vec!["Analyst on gcare".into()], floors: vec![], token_cap: 1000, new_roles: vec![] };
-    assert_eq!(plan_sentence(&p), "The Founder wants to hire an Analyst on gcare, 0 cards, up to 1K tokens.");
+    assert_eq!(plan_sentence(&p), "The CEO wants to hire an Analyst on gcare, 0 stages, up to 1K tokens.");
 }
 
 #[test]
 fn plan_sentence_says_so_when_nobody_new_is_needed() {
     let p = PlanDetail { hires: vec![], floors: vec![FloorCards { floor: "a".into(), cards: vec!["x".into()] }], token_cap: 1_200_000, new_roles: vec![] };
-    assert_eq!(plan_sentence(&p), "The Founder wants to do this with the people you have, 1 card, up to 1.2M tokens.");
+    assert_eq!(plan_sentence(&p), "The CEO wants to run this with your current team, 1 stage, up to 1.2M tokens.");
 }
 
 #[test]
@@ -99,7 +99,7 @@ fn plan_sentence_reads_the_plan_as_a_sentence() {
         token_cap: 5_000_000,
         new_roles: vec![],
     };
-    assert_eq!(plan_sentence(&p), "The Founder wants to hire a Developer on bytehive and a Copywriter on gcare, 3 cards, up to 5M tokens.");
+    assert_eq!(plan_sentence(&p), "The CEO wants to hire a Developer on bytehive and a Copywriter on gcare, 3 stages, up to 5M tokens.");
 }
 
 #[test]
@@ -228,7 +228,7 @@ fn a_card_says_who_and_what() {
     let plan = NeedRow { plan: Some(PlanDetail { hires: vec![], floors: vec![], token_cap: 300_000, new_roles: vec![] }), ..plan_row() };
     let w = row_words(&plan, &m);
     assert_eq!((w.name.as_str(), w.sub.as_deref()), ("Founder", Some("Approve plan: Add login")));
-    assert_eq!(w.what, "The Founder wants to do this with the people you have, 0 cards, up to 300K tokens.");
+    assert_eq!(w.what, "The CEO wants to run this with your current team, 0 stages, up to 300K tokens.");
     let stuck = NeedRow { detail: "No output for 10 minutes.".into(), ..row("k", NeedKind::Alert, None, Some("hai"), "HAI is stuck") };
     let w = row_words(&stuck, &m);
     assert_eq!((w.name.as_str(), w.sub.as_deref(), w.what.as_str(), w.more.as_str()), ("HAI", Some("Developer, alpha"), "HAI is stuck", "No output for 10 minutes."));
@@ -319,7 +319,7 @@ fn the_model_puts_what_a_person_asks_in_needs_you_before_merges_after_plans() {
     let mut asking = status(TaskState::Needs);
     asking.ask = Some(Ask { kind: AskKind::Run, prompt: String::new(), title: None, detail: Some("rm x".into()), options: vec![], free_text_option: None });
     let mut planned = job("J-1", JobStatus::AwaitingPlan);
-    planned.plan = Some(JobPlan { summary: "s".into(), cards: vec![], hires: vec![], token_cap: None, new_roles: None, reuse: None, extra: Map::new() });
+    planned.plan = Some(JobPlan { summary: "s".into(), cards: vec![], stages: vec![], hires: vec![], token_cap: None, new_roles: None, reuse: None, extra: Map::new() });
     let mut merging = job("J-2", JobStatus::AwaitingMerge);
     merging.people = vec!["x".into()];
     let panes = [Pane { person_id: "x".into(), status: asking, doing: None, nothing_to_merge: false, printing: false }];

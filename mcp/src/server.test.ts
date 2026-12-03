@@ -81,10 +81,11 @@ describe("a member's tools", () => {
     expect(requests()).toEqual([expect.objectContaining({ type: "message", from: "d1", to: "Hai", message: "done" })]);
     expect(fs.existsSync(path.join(dir, ".bytehive", "outbox.jsonl"))).toBe(false);
   });
-  it("refuse a message past the boss", async () => {
-    const r = await (await connect("d1")).callTool({ name: "fleet_send", arguments: { to: "Founder", message: "hi" } });
-    expect(r.isError).toBe(true);
-    expect(requests()).toEqual([]);
+  it("allow messaging the CEO directly and refuse unknown targets", async () => {
+    const ok = await (await connect("d1")).callTool({ name: "fleet_send", arguments: { to: "Founder", message: "hi" } });
+    expect(ok.isError).toBeFalsy();
+    const bad = await (await connect("d1")).callTool({ name: "fleet_send", arguments: { to: "Ghost", message: "hi" } });
+    expect(bad.isError).toBe(true);
   });
   it("refuse agent_spawn: hiring goes through the plan", async () => {
     const r = await (await connect("l1")).callTool({ name: "agent_spawn", arguments: { cli: "claude" } });

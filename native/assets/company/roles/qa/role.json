@@ -1,10 +1,15 @@
 {
   "id": "qa",
-  "title": "QA",
+  "title": "QA Engineer",
   "department": "Engineering",
   "rank": "staff",
   "cli": "claude",
-  "denyTools": [],
+  "denyTools": [
+    "Edit",
+    "Write",
+    "MultiEdit",
+    "NotebookEdit"
+  ],
   "look": {
     "shirt": "#b18cf0",
     "hair": "#2a2e3a",
@@ -12,5 +17,9 @@
   },
   "skills": [
     "test-report"
-  ]
+  ],
+  "mcpServers": [
+    "playwright"
+  ],
+  "handoffTemplate": "## Verdict: PASS | FAIL\n## Checks Run\n- Commands / UI flows executed with observed results\n## Issues Found\n- File, exact steps to reproduce, expected vs actual"
 }

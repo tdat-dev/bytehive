@@ -71,3 +71,28 @@ test("as the hook: quiet on the first prompt, tells the next one, takes in its o
     fs.rmSync(path.join(os.tmpdir(), "bytehive-news", `${session}.json`), { force: true });
   }
 });
+
+test("reports mission stage transitions and teammate posts while skipping own posts", () => {
+  const before = snapshotOf(board({}), memory(), [
+    {
+      jobId: "J-0001",
+      stages: [{ id: "design", title: "UI Spec", status: "active", assigneeName: "Ana" }],
+      feed: [{ ts: 1, fromName: "CEO", kind: "ceo", text: "Kickoff" }],
+    },
+  ]);
+  const after = snapshotOf(board({}), memory(), [
+    {
+      jobId: "J-0001",
+      stages: [{ id: "design", title: "UI Spec", status: "done", assigneeName: "Ana" }],
+      feed: [
+        { ts: 1, fromName: "CEO", kind: "ceo", text: "Kickoff" },
+        { ts: 2, fromName: "Bob", kind: "post", text: "My own note" },
+        { ts: 3, fromName: "Ana", kind: "handoff", text: "Spec ready for Dev" },
+      ],
+    },
+  ]);
+  assert.deepEqual(newsLines(before, after, "Bob"), [
+    'mission stage [J-0001:design] "UI Spec" moved active -> done',
+    "team [J-0001] Ana (handoff): Spec ready for Dev",
+  ]);
+});

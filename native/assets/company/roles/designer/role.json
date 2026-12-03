@@ -1,6 +1,6 @@
 {
   "id": "designer",
-  "title": "Designer",
+  "title": "UI/UX Designer",
   "department": "Design",
   "rank": "staff",
   "cli": "claude",
@@ -10,5 +10,18 @@
     "hair": "#2a2e3a",
     "prop": "pencil"
   },
-  "skills": []
+  "skills": [
+    "ui-spec"
+  ],
+  "mcpServers": [
+    "stitch",
+    "playwright"
+  ],
+  "writablePaths": [
+    "design/**",
+    "docs/**",
+    "src/styles/**",
+    ".bytehive/missions/**"
+  ],
+  "handoffTemplate": "## Layout & Hierarchy\n- Primary user flow and screen regions\n## Components & States\n- Empty, loading, error, active states\n## Visual Tokens\n- Colors, typography, spacing rules for Developer"
 }

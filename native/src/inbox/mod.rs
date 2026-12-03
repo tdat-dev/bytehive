@@ -273,7 +273,6 @@ impl Inbox {
         self.check_limits(hits, cx);
         self.cloud_feed();
         self.poll_changes(cx);
-        self.conductor_tick(cx);
         {
             let _s = crate::stall::span("tick.company");
             self.company_tick(cx);
@@ -312,13 +311,10 @@ impl Render for Inbox {
             self.ensure_compose(window, cx);
         }
         let history = self.history_view(cx);
-        let board = self.board_view(cx);
         let view = self.view(cx);
         self.company_land(window, cx);
         let body = if self.company.open {
             self.company_page(window, cx)
-        } else if self.home {
-            self.home_view(&view, window, cx).into_any_element()
         } else {
             self.agents_view(&view, cx).into_any_element()
         };
@@ -351,7 +347,6 @@ impl Render for Inbox {
             .children(browser_card)
             .children(changes)
             .children(history)
-            .children(board)
             .children(sheet)
             .children(settings)
             .children(sessions)

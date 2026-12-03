@@ -1,14 +1,23 @@
 {
   "id": "copywriter",
   "title": "Copywriter",
-  "department": "Marketing",
+  "department": "Growth",
   "rank": "staff",
   "cli": "claude",
   "denyTools": [],
   "look": {
-    "shirt": "#e6c84a",
+    "shirt": "#58a6ff",
     "hair": "#2a2e3a",
     "prop": "pen"
   },
-  "skills": []
+  "skills": [
+    "copy-pack"
+  ],
+  "mcpServers": [],
+  "writablePaths": [
+    "docs/**",
+    "marketing/**",
+    ".bytehive/missions/**"
+  ],
+  "handoffTemplate": "## Assets Delivered\n- Headlines, landing sections, social/email variants\n## Tone & Constraints Applied\n- Positioning hooks matched to strategy"
 }

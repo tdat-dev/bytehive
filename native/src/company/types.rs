@@ -152,7 +152,7 @@ fn first_job() -> u64 {
 }
 
 impl Company {
-    /// A company with only the Founder in it (org.ts emptyCompany).
+    /// A company with only the CEO in it (org.ts emptyCompany).
     pub fn empty() -> Self {
         let founder = Person {
             id: FOUNDER_ID.into(),
@@ -187,6 +187,18 @@ pub struct RoleDef {
     /// Folder names under the role's skills/.
     #[serde(default)]
     pub skills: Vec<String>,
+    /// Extra MCP server names from host config to expose alongside `bytehive`.
+    #[serde(default)]
+    pub mcp_servers: Vec<String>,
+    /// Domain path patterns this specialist is expected to edit.
+    #[serde(default)]
+    pub writable_paths: Vec<String>,
+    /// Optional handoff format note for this role.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handoff_template: Option<String>,
+    /// Role-specific domain memory loaded from roles/<id>/memory.md.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -208,7 +220,31 @@ pub struct PlanCard {
     pub extra: Map<String, Value>,
 }
 
-/// A role the Founder drafts in a plan. The rest of a RoleDef is the app's to set.
+/// One specialist stage inside a Mission DAG pipeline.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanStage {
+    pub id: String,
+    pub floor: String,
+    pub title: String,
+    pub role: String,
+    #[serde(default)]
+    pub desc: String,
+    #[serde(default)]
+    pub depends_on: Vec<String>,
+    #[serde(default)]
+    pub input_artifacts: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_artifact: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reviewer_role: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assignee: Option<String>,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// A role the CEO drafts in a plan. The rest of a RoleDef is the app's to set.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NewRole {
     pub id: String,
@@ -221,14 +257,17 @@ pub struct NewRole {
 #[serde(rename_all = "camelCase")]
 pub struct JobPlan {
     pub summary: String,
+    #[serde(default)]
     pub cards: Vec<PlanCard>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stages: Vec<PlanStage>,
     pub hires: Vec<Hire>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub token_cap: Option<u64>,
     /// Saved only when the owner approves the plan.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub new_roles: Option<Vec<NewRole>>,
-    /// Person ids already on a floor who take a hire's work: set by the app, never by the Founder.
+    /// Person ids already on a floor who take a hire's work: set by the app, never by the CEO.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reuse: Option<Vec<String>>,
     #[serde(flatten)]
@@ -283,4 +322,31 @@ pub enum CompanyRequest {
     Message { ts: u64, from: String, to: Option<String>, message: String },
     Plan { ts: u64, from: String, job: String, plan: JobPlan },
     JobDone { ts: u64, from: String, job: String, summary: String },
+    TeamPost {
+        ts: u64,
+        from: String,
+        job: String,
+        #[serde(default)]
+        stage: Option<String>,
+        text: String,
+        #[serde(default)]
+        artifact: Option<String>,
+    },
+    StageSubmit {
+        ts: u64,
+        from: String,
+        job: String,
+        stage: String,
+        handoff: String,
+        #[serde(default)]
+        artifact: Option<String>,
+    },
+    StageVerdict {
+        ts: u64,
+        from: String,
+        job: String,
+        stage: String,
+        pass: bool,
+        notes: String,
+    },
 }

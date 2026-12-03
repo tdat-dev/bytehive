@@ -74,6 +74,10 @@ fn role(id: &str, rank: Rank) -> RoleDef {
         look: Look::default(),
         prompt: format!("You are the {id}."),
         skills: Vec::new(),
+        mcp_servers: Vec::new(),
+        writable_paths: Vec::new(),
+        handoff_template: None,
+        memory: None,
     }
 }
 

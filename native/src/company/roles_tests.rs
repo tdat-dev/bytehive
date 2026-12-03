@@ -109,7 +109,7 @@ fn default_roles_tell_every_role_with_skills_to_use_them() {
 #[test]
 fn the_shipped_files_are_the_role_folders_byte_for_byte() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/company/roles");
-    assert_eq!(SHIPPED.len(), 18);
+    assert_eq!(SHIPPED.len(), 21);
     for (rel, text) in SHIPPED {
         assert_eq!(lf(&fs::read_to_string(dir.join(rel)).unwrap()), lf(text), "{rel}");
     }

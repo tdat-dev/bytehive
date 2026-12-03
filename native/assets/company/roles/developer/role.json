@@ -10,5 +10,13 @@
     "hair": "#2a2e3a",
     "prop": "laptop"
   },
-  "skills": []
+  "skills": [],
+  "mcpServers": [],
+  "writablePaths": [
+    "src/**",
+    "native/src/**",
+    "mcp/src/**",
+    "tests/**"
+  ],
+  "handoffTemplate": "## Summary\n- What changed (files and symbols)\n## Verification\n- Exact build/test commands run and exit codes\n## Notes for QA\n- Edge cases and paths to exercise"
 }

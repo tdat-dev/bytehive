@@ -437,11 +437,10 @@ fn run_extras(spec: &Spec, program: &str) -> Result<Extras, String> {
 
 fn run_extras_with(spec: &Spec, program: &str, company: impl FnOnce(&Spec) -> Result<Extras, String>) -> Result<Extras, String> {
     if spec.person.is_some() {
-        if program == "claude" {
+        if matches!(program, "claude" | "codex" | "opencode" | "agy" | "antigravity") {
             return company(spec);
         }
-        // The Company launch is claude's flags only (launch.ts).
-        eprintln!("[bytehive] {} runs {program}, which has no Company launch: started as a plain agent", spec.name);
+        eprintln!("[bytehive] {} runs {program}, which has no Team Role Pack launch: started as a plain agent", spec.name);
     }
     // The laws, the app's MCP server and the guards, the way this CLI takes them.
     let plan = crate::harness::for_run(program, spec.role.as_deref(), spec.run_dir())?;

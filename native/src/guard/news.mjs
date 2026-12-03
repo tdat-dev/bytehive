@@ -32,8 +32,8 @@ const cut = (s, n) => {
   return one.length > n ? `${one.slice(0, n)}…` : one;
 };
 
-/** What is compared from turn to turn: each card's title and list, each fact's text. */
-export function snapshotOf(board, memory) {
+/** What is compared from turn to turn: cards, facts, and Mission stages/feed. */
+export function snapshotOf(board, memory, missions = []) {
   const cards = {};
   for (const l of board?.lists ?? []) {
     for (const c of l.cards ?? []) {
@@ -44,7 +44,21 @@ export function snapshotOf(board, memory) {
   for (const e of memory?.entries ?? []) {
     if (e?.id) facts[e.id] = { t: String(e.text ?? ""), by: String(e.by ?? "") };
   }
-  return { cards, facts };
+  const stages = {};
+  const feeds = {};
+  for (const m of missions ?? []) {
+    if (!m?.jobId) continue;
+    for (const s of m.stages ?? []) {
+      if (s?.id) stages[`${m.jobId}:${s.id}`] = { s: String(s.status ?? ""), t: String(s.title ?? ""), by: String(s.assigneeName ?? "") };
+    }
+    feeds[m.jobId] = (m.feed ?? []).map((f) => ({
+      ts: Number(f.ts ?? 0),
+      by: String(f.fromName ?? ""),
+      kind: String(f.kind ?? "post"),
+      text: String(f.text ?? ""),
+    }));
+  }
+  return { cards, facts, stages, feeds };
 }
 
 /** The lines to tell `me` about what moved from `prev` to `now`. */
@@ -65,6 +79,20 @@ export function newsLines(prev, now, me = "") {
     if (!was) out.push(`memory [${id}] new: ${cut(f.t, 160)}`);
     else if (was.t !== f.t) out.push(`memory [${id}] changed: ${cut(f.t, 160)}`);
   }
+  const prevStages = prev.stages ?? {};
+  for (const [key, st] of Object.entries(now.stages ?? {})) {
+    const was = prevStages[key];
+    if (!was) out.push(`mission stage [${key}] "${cut(st.t, 60)}" is ${st.s}`);
+    else if (was.s !== st.s) out.push(`mission stage [${key}] "${cut(st.t, 60)}" moved ${was.s} -> ${st.s}`);
+  }
+  const prevFeeds = prev.feeds ?? {};
+  for (const [jobId, entries] of Object.entries(now.feeds ?? {})) {
+    const prevCount = (prevFeeds[jobId] ?? []).length;
+    for (const f of entries.slice(prevCount)) {
+      if (me && f.by === me) continue;
+      out.push(`team [${jobId}] ${f.by} (${f.kind}): ${cut(f.text, 140)}`);
+    }
+  }
   return out;
 }
 
@@ -81,10 +109,23 @@ const stateFile = (event) => {
   return path.join(os.tmpdir(), "bytehive-news", `${safe}.json`);
 };
 
-/** The project's board and memory now. */
+function readMissions(dir) {
+  const mdir = path.join(dir, "missions");
+  if (!fs.existsSync(mdir)) return [];
+  const out = [];
+  try {
+    for (const name of fs.readdirSync(mdir)) {
+      const m = readJson(path.join(mdir, name, "mission.json"));
+      if (m) out.push(m);
+    }
+  } catch {}
+  return out;
+}
+
+/** The project's board, memory, and missions now. */
 function current(workspace) {
   const dir = path.join(workspace, ".bytehive");
-  return snapshotOf(readJson(path.join(dir, "board.json")), readJson(path.join(dir, "memory.json")));
+  return snapshotOf(readJson(path.join(dir, "board.json")), readJson(path.join(dir, "memory.json")), readMissions(dir));
 }
 
 async function main(kind) {

@@ -21,6 +21,7 @@ pub fn plan_for(floor: &str, hires: usize) -> JobPlan {
     JobPlan {
         summary: "s".into(),
         cards: vec![PlanCard { floor: floor.into(), title: "Do it".into(), desc: "d".into(), checklist: Vec::new(), assignee: None, extra: Map::new() }],
+        stages: Vec::new(),
         hires: (0..hires).map(|_| Hire { role: "developer".into(), floor: floor.into() }).collect(),
         token_cap: None,
         new_roles: None,

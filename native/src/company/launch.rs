@@ -24,16 +24,38 @@ pub fn compose_prompt(person: &Person, role: &RoleDef, c: &Company) -> String {
     // An empty name says nothing, as the TS's truthiness has it.
     let boss = person.boss.as_deref().and_then(|b| person_by_id(c, b)).map(|p| p.name.as_str()).filter(|n| !n.is_empty());
     let floor = c.floors.iter().find(|f| Some(&f.id) == person.floor.as_ref()).map(|f| f.name.as_str()).filter(|n| !n.is_empty());
+    let peers: Vec<String> = person
+        .floor
+        .as_deref()
+        .map(|fl| {
+            c.people
+                .iter()
+                .filter(|other| other.id != person.id && other.floor.as_deref() == Some(fl))
+                .map(|other| format!("{} ({})", other.name, other.role))
+                .collect()
+        })
+        .unwrap_or_default();
     let place = [
-        format!("Your name is {}.", person.name),
-        boss.map_or_else(|| "You answer only to the person who owns the company.".into(), |b| format!("Your boss is {b}.")),
-        floor.map(|f| format!("You work on the {f} floor.")).unwrap_or_default(),
+        format!("Your name is {}. Your role is {} ({}).", person.name, role.title, role.department),
+        boss.map_or_else(|| "You answer only to the person who owns the company.".into(), |b| format!("You report to {b}.")),
+        floor.map(|f| format!("You work on the {f} project floor.")).unwrap_or_default(),
+        if peers.is_empty() { String::new() } else { format!("Teammates on your floor: {}.", peers.join(", ")) },
     ]
     .into_iter()
     .filter(|s| !s.is_empty())
     .collect::<Vec<_>>()
     .join(" ");
-    format!("{}\n\n{place}\n\n{}", laws(&person.rank), role.prompt)
+    let mut sections = vec![laws(&person.rank).to_string(), place, role.prompt.clone()];
+    if !role.writable_paths.is_empty() {
+        sections.push(format!("Writable file scope for your specialty: {}. Coordinate via fleet_send before editing files outside this scope.", role.writable_paths.join(", ")));
+    }
+    if let Some(tpl) = role.handoff_template.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        sections.push(format!("Handoff format:\n{tpl}"));
+    }
+    if let Some(mem) = role.memory.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        sections.push(format!("Role domain memory (lessons from past work):\n{mem}"));
+    }
+    sections.join("\n\n")
 }
 
 /// Where a Founder with no pane starts: the active project's folder, else the first
@@ -157,6 +179,114 @@ pub fn mcp_config(server: &str) -> String {
     serde_json::to_string_pretty(&file).expect("plain strings")
 }
 
+/// Builds a role's mcp.json: always carries `bytehive`, plus any host MCP servers
+/// explicitly listed in `role.mcp_servers` (or all host servers when `"*"` is listed).
+pub fn mcp_config_for(server: &str, wanted: &[String], host_servers: &serde_json::Map<String, serde_json::Value>) -> String {
+    let mut servers = serde_json::Map::new();
+    let wildcard = wanted.iter().any(|w| w.trim() == "*");
+    for (name, val) in host_servers {
+        if name == "bytehive" {
+            continue;
+        }
+        if wildcard || wanted.iter().any(|w| w.eq_ignore_ascii_case(name)) {
+            servers.insert(name.clone(), val.clone());
+        }
+    }
+    servers.insert("bytehive".into(), serde_json::json!({ "command": "node", "args": [server] }));
+    serde_json::to_string_pretty(&serde_json::json!({ "mcpServers": servers })).expect("json map")
+}
+
+/// Reads named MCP server configs from the owner's Claude or Antigravity config so a
+/// Role Pack can opt into specialist servers (e.g. playwright, stitch) without loading all 30.
+pub fn read_host_mcp_servers(home: &str) -> serde_json::Map<String, serde_json::Value> {
+    let mut out = serde_json::Map::new();
+    let candidates = [
+        Path::new(home).join(".claude.json"),
+        Path::new(home).join(".gemini").join("antigravity").join("mcp_config.json"),
+    ];
+    for path in candidates {
+        let Ok(raw) = std::fs::read_to_string(&path) else { continue };
+        let Ok(val) = serde_json::from_str::<serde_json::Value>(raw.trim_start_matches('\u{feff}')) else { continue };
+        if let Some(map) = val.get("mcpServers").and_then(|v| v.as_object()) {
+            for (k, v) in map {
+                out.entry(k.clone()).or_insert_with(|| v.clone());
+            }
+        }
+    }
+    out
+}
+
+/// Lists every non-bytehive MCP server configured on this machine for Team Studio pickers.
+pub fn available_host_mcp_servers() -> Vec<String> {
+    let Ok(home) = std::env::var("USERPROFILE") else { return Vec::new() };
+    let mut names: Vec<String> = read_host_mcp_servers(&home).keys().filter(|k| k.as_str() != "bytehive").cloned().collect();
+    names.sort();
+    names
+}
+
+/// Builds CLI-specific launch arguments and extra environment variables for a Role Pack.
+/// Supports Claude Code, Codex, OpenCode, and Antigravity (`agy`).
+pub fn cli_launch(
+    program: &str,
+    run_dir: &str,
+    root: &Path,
+    person: &Person,
+    role: &RoleDef,
+    files: &PersonFiles,
+    mcp_server: &Path,
+    home: &str,
+) -> (Vec<String>, Vec<(String, String)>) {
+    let mut envs = env(person, root, home);
+    match program.to_ascii_lowercase().as_str() {
+        "claude" => (args(role, files), envs),
+        "codex" => {
+            let prompt_path = files.prompt.to_string_lossy().replace('\\', "/");
+            let role_line = format!(
+                "You are {} ({}, {}). Read and follow your full ByteHive Role Pack instructions at {} before taking any action. Use bytehive MCP tools for team coordination.",
+                person.name, role.title, role.department, prompt_path
+            )
+            .chars()
+            .filter(|c| !"\"'%^&|<>!\r\n".contains(*c))
+            .collect::<String>();
+            let mut a = crate::guard::codex_args();
+            a.extend(crate::harness::codex::args(&role_line, Some(mcp_server)));
+            (a, envs)
+        }
+        "opencode" => {
+            if !cfg!(test)
+                && let Some(owner) = crate::harness::opencode::owners_dir()
+                && let Ok(full_prompt) = std::fs::read_to_string(&files.prompt)
+            {
+                let dir = person_dir(root, person).join("opencode");
+                if crate::harness::opencode::prepare(&dir, &owner, &full_prompt).is_ok() {
+                    let plan = crate::harness::opencode::plan(Some(&dir));
+                    envs.extend(plan.env);
+                    return (plan.args, envs);
+                }
+            }
+            (Vec::new(), envs)
+        }
+        "agy" | "antigravity" => {
+            if let Ok(full_prompt) = std::fs::read_to_string(&files.prompt) {
+                let plan = crate::harness::antigravity::plan(run_dir, &full_prompt);
+                if let Some((path, text)) = &plan.file {
+                    let _ = write_new(path, text);
+                }
+                if let Some(rel) = plan.exclude {
+                    let dir = run_dir.to_string();
+                    std::thread::spawn(move || {
+                        let _ = crate::gitexclude::keep_out_line(&dir, &rel);
+                    });
+                }
+                envs.extend(plan.env);
+                return (plan.args, envs);
+            }
+            (Vec::new(), envs)
+        }
+        _ => (Vec::new(), envs),
+    }
+}
+
 #[derive(Serialize)]
 struct Manifest {
     name: String,
@@ -186,9 +316,15 @@ fn write_prompt(root: &Path, p: &Person, role: &RoleDef, c: &Company) -> io::Res
     Ok(path)
 }
 
-fn write_mcp(root: &Path, p: &Person, server: &Path) -> io::Result<PathBuf> {
+fn write_mcp(root: &Path, p: &Person, role: &RoleDef, server: &Path) -> io::Result<PathBuf> {
     let path = person_dir(root, p).join("mcp.json");
-    write_new(&path, &mcp_config(&server.to_string_lossy()))?;
+    let text = if role.mcp_servers.is_empty() || cfg!(test) {
+        mcp_config(&server.to_string_lossy())
+    } else {
+        let host = std::env::var("USERPROFILE").map(|h| read_host_mcp_servers(&h)).unwrap_or_default();
+        mcp_config_for(&server.to_string_lossy(), &role.mcp_servers, &host)
+    };
+    write_new(&path, &text)?;
     Ok(path)
 }
 
@@ -216,7 +352,7 @@ fn write_settings(root: &Path, p: &Person) -> io::Result<PathBuf> {
 /// gives back where. The Founder has no shell and needs no hooks.
 pub fn person_files(root: &Path, person: &Person, role: &RoleDef, c: &Company, mcp_server: &Path) -> io::Result<PersonFiles> {
     let prompt = write_prompt(root, person, role, c)?;
-    let mcp = write_mcp(root, person, mcp_server)?;
+    let mcp = write_mcp(root, person, role, mcp_server)?;
     let plugin = write_plugin(root, person, role)?;
     let settings = if person.rank == Rank::Founder { Some(write_settings(root, person)?) } else { None };
     Ok(PersonFiles { prompt, mcp, plugin, settings })
@@ -233,7 +369,7 @@ pub fn refresh_files(root: &Path, people: &[Person], roles: &[RoleDef], c: &Comp
         if let Err(e) = write_prompt(root, p, role, c) {
             failed.push(format!("{name}'s prompt was not updated: {e}."));
         }
-        if let Err(e) = write_mcp(root, p, mcp_server) {
+        if let Err(e) = write_mcp(root, p, role, mcp_server) {
             failed.push(format!("{name}'s MCP config was not updated: {e}."));
         }
         if let Err(e) = write_plugin(root, p, role) {

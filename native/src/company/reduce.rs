@@ -115,7 +115,12 @@ fn holding_job<'a>(s: &'a State, from: &str, to: &str) -> Option<&'a Job> {
 pub fn apply_request(s: &State, r: &CompanyRequest) -> Reduced {
     let none = || Reduced { state: s.clone(), effects: vec![] };
     let from_id = match r {
-        CompanyRequest::Message { from, .. } | CompanyRequest::Plan { from, .. } | CompanyRequest::JobDone { from, .. } => from,
+        CompanyRequest::Message { from, .. }
+        | CompanyRequest::Plan { from, .. }
+        | CompanyRequest::JobDone { from, .. }
+        | CompanyRequest::TeamPost { from, .. }
+        | CompanyRequest::StageSubmit { from, .. }
+        | CompanyRequest::StageVerdict { from, .. } => from,
     };
     let Some(from) = person_by_id(&s.company, from_id) else { return none() };
     if let CompanyRequest::Message { to, message, .. } = r {
@@ -179,7 +184,10 @@ pub fn apply_request(s: &State, r: &CompanyRequest) -> Reduced {
             }
             Reduced { state: patch(s, id, |j| (j.status, j.summary) = (JobStatus::AwaitingMerge, Some(summary.clone()))), effects: vec![] }
         }
-        CompanyRequest::Message { .. } => none(),
+        CompanyRequest::Message { .. }
+        | CompanyRequest::TeamPost { .. }
+        | CompanyRequest::StageSubmit { .. }
+        | CompanyRequest::StageVerdict { .. } => none(),
     }
 }
 
@@ -224,8 +232,30 @@ pub fn approve_plan(s: &State, id: &str, name: impl FnMut(&[String]) -> String, 
         };
         named.into_iter().chain(briefed).map(|p| p.id.clone()).collect::<Vec<_>>()
     });
+    let on_stages = plan.stages.iter().flat_map(|st| {
+        let mut ids = Vec::new();
+        if let Some(p) = st.assignee.as_deref().and_then(|a| person_by_name(&company, a)) {
+            ids.push(p.id.clone());
+        } else if let Some(p) = company.people.iter().find(|p| p.floor.as_deref() == Some(st.floor.as_str()) && p.role == st.role) {
+            ids.push(p.id.clone());
+        }
+        if let Some(rev) = st.reviewer_role.as_deref()
+            && let Some(p) = company.people.iter().find(|p| p.floor.as_deref() == Some(st.floor.as_str()) && p.role == rev)
+        {
+            ids.push(p.id.clone());
+        }
+        ids
+    });
     let mut people: Vec<String> = Vec::new();
-    for p in job.people.iter().cloned().chain(hired.iter().map(|p| p.id.clone())).chain(reused.iter().map(|p| p.id.clone())).chain(on_cards) {
+    for p in job
+        .people
+        .iter()
+        .cloned()
+        .chain(hired.iter().map(|p| p.id.clone()))
+        .chain(reused.iter().map(|p| p.id.clone()))
+        .chain(on_cards)
+        .chain(on_stages)
+    {
         if !people.contains(&p) {
             people.push(p);
         }
@@ -249,9 +279,17 @@ pub fn approve_plan(s: &State, id: &str, name: impl FnMut(&[String]) -> String, 
         })
         .collect();
     let hired_words = if names.is_empty() { String::new() } else { format!(" Hired: {}.", names.join(", ")) };
-    effects.push(tell_founder(format!(
-        "Plan for {id} approved.{hired_words} The cards are on the boards. Brief the Lead of each floor, or the person working alone there."
-    )));
+    let msg = if !plan.stages.is_empty() {
+        format!(
+            "Plan for {id} approved.{hired_words} Mission pipeline started with {} stages. Starting specialists have been briefed; track handoffs with mission_status.",
+            plan.stages.len()
+        )
+    } else {
+        format!(
+            "Plan for {id} approved.{hired_words} The cards are on the boards. Brief the Lead of each floor, or the person working alone there."
+        )
+    };
+    effects.push(tell_founder(msg));
     Approved { state, hired, reused, rewired, saved, effects }
 }
 

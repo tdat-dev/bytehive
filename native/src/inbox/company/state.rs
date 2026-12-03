@@ -3,14 +3,45 @@
 
 use std::collections::{HashMap, HashSet};
 
+use crate::inbox::Launch;
+use crate::presets::PRESETS;
 use super::rows::Target;
 use super::words::*;
 use super::*;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(in crate::inbox) enum TeamTab {
+    #[default]
+    Workspace,
+    Studio,
+    Office3d,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(in crate::inbox) enum MissionTab {
+    #[default]
+    Feed,
+    Deliverables,
+}
+
 #[derive(Default)]
 pub(in crate::inbox) struct CompanyUi {
-    /// The page is up, in place of the agents.
+    /// The Team Workspace is up as the default home of ByteHive.
     pub open: bool,
+    /// Active top-level tab: Workspace (CEO + Missions), Team Studio, or Office 3D.
+    pub page_tab: TeamTab,
+    /// Currently selected Mission/Job id in the Workspace center stage.
+    pub selected_mission: Option<String>,
+    /// Center stage tab inside a Mission Room: Team Feed or Deliverables.
+    pub mission_tab: MissionTab,
+    /// Selected artifact path in Deliverables preview.
+    pub selected_artifact: Option<String>,
+    /// Unified composer mode: false = Message CEO (Team Mission), true = Quick Solo (1 Agent).
+    pub solo_mode: bool,
+    /// Selected CLI when launching a Quick Solo agent.
+    pub solo_cli: String,
+    /// Team Studio editor state.
+    pub studio: Option<super::studio::StudioState>,
     /// The person whose desk is on the stage, for the crumb back.
     pub desk: Option<String>,
     pub engine: Option<crate::company::engine::Engine>,
@@ -80,7 +111,7 @@ impl Inbox {
             let ask = cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 8).submit_on_enter(true));
             let sub = cx.subscribe_in(&ask, window, |this, _, event: &InputEvent, window, cx| match event {
                 // Enter sends, Shift+Enter starts a new line; the box keeps Enter while an IME composes.
-                InputEvent::PressEnter { secondary: false, shift: false } => this.co_give(window, cx),
+                InputEvent::PressEnter { secondary: false, shift: false } => this.co_submit_composer(window, cx),
                 InputEvent::Change => cx.notify(),
                 _ => {}
             });
@@ -143,6 +174,72 @@ impl Inbox {
                 a.focus(window, cx);
             });
         }
+        cx.notify();
+    }
+
+    /// Unified composer submit: either dispatches a Mission to the CEO, or
+    /// launches one Quick Solo agent directly without Mission/Board overhead.
+    pub(super) fn co_submit_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.company.confirm.is_some() {
+            return;
+        }
+        if self.company.solo_mode {
+            self.co_launch_solo(window, cx);
+        } else {
+            self.co_give(window, cx);
+        }
+    }
+
+    /// Launches a single standalone agent for a quick one-off task.
+    pub(super) fn co_launch_solo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(ask) = self.company.ask.clone() else { return };
+        let text = ask.read(cx).value().to_string();
+        if text.trim().is_empty() {
+            return;
+        }
+        let dir = self
+            .prefs
+            .project
+            .clone()
+            .or_else(|| self.fleet.seats.first().map(|s| s.spec.cwd.clone()))
+            .or_else(|| self.company.engine.as_ref().and_then(|e| e.view().company).and_then(|c| c.floors.first().map(|f| f.dir.clone())));
+        let Some(dir) = dir else {
+            self.company.box_failure = Some("Open a project folder first (Settings or Ctrl+K).".into());
+            self.company.failed_at = now_ms();
+            cx.notify();
+            return;
+        };
+        let cli = if self.company.solo_cli.is_empty() { "claude".to_string() } else { self.company.solo_cli.clone() };
+        let (program, args, remembered) = if let Some(p) = PRESETS.iter().find(|p| p.id == cli || p.program == cli) {
+            let a = if self.prefs.skip_perms { p.skip_args.iter().map(|s| s.to_string()).collect() } else { Vec::new() };
+            (p.program.to_string(), a, p.id.to_string())
+        } else {
+            (cli.clone(), Vec::new(), format!("custom:{cli}"))
+        };
+        match self.launch(Launch { program, args, dir, count: 1, job: text.clone(), remembered, quiet: false }, window, cx) {
+            Ok(()) => {
+                ask.update(cx, |a, cx| a.set_value("", window, cx));
+                self.company.open = false;
+                self.company.desk = None;
+                self.company.box_failure = None;
+            }
+            Err(why) => {
+                self.company.box_failure = Some(why);
+                self.company.failed_at = now_ms();
+            }
+        }
+        cx.notify();
+    }
+
+    /// Opens an existing Quick Solo seat directly on stage.
+    pub(super) fn co_open_solo_seat(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if index >= self.fleet.seats.len() {
+            return;
+        }
+        self.company.open = false;
+        self.company.desk = None;
+        self.home = false;
+        self.fleet.focus(index, window, cx);
         cx.notify();
     }
 

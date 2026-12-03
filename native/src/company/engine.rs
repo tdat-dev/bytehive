@@ -89,6 +89,8 @@ pub struct CompanyView {
     /// Each floor's board (To do, Doing, Done), by floor id; and messages in the air.
     pub boards: BTreeMap<String, air::BoardCounts>,
     pub flights: Vec<air::Flight>,
+    /// Live Mission DAG pipelines and team feeds, keyed by job id.
+    pub missions: BTreeMap<String, super::mission::MissionState>,
 }
 
 pub struct Engine {
@@ -123,6 +125,8 @@ pub struct Engine {
     node: Option<Result<(), String>>,
     /// Slow work under way off the UI thread.
     ops: Vec<ops::Running>,
+    /// Mission DAG pipelines keyed by job id.
+    pub(crate) missions: BTreeMap<String, super::mission::MissionState>,
     /// Goes up on every change the screen should follow.
     pub changes: u64,
     /// What was handed to someone, typed at once (false) or waiting (true).
@@ -161,6 +165,7 @@ impl Engine {
             air: air::Air::default(),
             node: None,
             ops: Vec::new(),
+            missions: BTreeMap::new(),
             changes: 0,
             #[cfg(test)]
             said: Vec::new(),
@@ -263,6 +268,7 @@ impl Engine {
         self.outbox.clear();
         self.floor_cards.clear();
         self.air.clear();
+        self.missions.clear();
         self.requests.reset();
         self.changed();
     }
@@ -293,6 +299,7 @@ impl Engine {
             self.standing.raise(&key, &text, None);
         }
         self.state = Some(State { company: l.company, jobs: l.jobs, roles: l.roles });
+        self.missions = super::mission::load_all_missions(&self.root);
         // Every member's MCP server runs on Node: asked once, off the UI thread.
         self.begin(host, Op::NodeCheck, "node".into(), "Checking Node.js".into());
         self.sync_floors(host);
@@ -385,6 +392,32 @@ impl Engine {
         Err(self.load_error.clone().unwrap_or_else(|| "The Company is still loading.".into()))
     }
 
+    /// Saves an edited or newly created Role Pack from Team Studio and refreshes affected members.
+    pub fn save_role_pack(&mut self, host: &mut dyn Host, role: RoleDef) -> Result<(), String> {
+        self.running()?;
+        super::roles::save_one(&self.root, &role).map_err(|e| format!("Role {} could not be saved: {e}", role.id))?;
+        let affected: Vec<super::types::Person> = if let Some(s) = &mut self.state {
+            if let Some(existing) = s.roles.iter_mut().find(|r| r.id == role.id) {
+                *existing = role.clone();
+            } else {
+                s.roles.push(role.clone());
+                s.roles.sort_by(|a, b| a.id.cmp(&b.id));
+            }
+            for p in &mut s.company.people {
+                if p.role == role.id {
+                    p.cli = role.cli.clone();
+                }
+            }
+            let _ = store::save_company(&self.root, &s.company);
+            s.company.people.iter().filter(|p| p.role == role.id).cloned().collect()
+        } else {
+            Vec::new()
+        };
+        self.refresh_files(host, &affected, false);
+        self.changed();
+        Ok(())
+    }
+
     pub fn view(&self) -> CompanyView {
         let alerts = self.alerts();
         let mut job_cards: BTreeMap<String, JobCards> = BTreeMap::new();
@@ -395,7 +428,16 @@ impl Engine {
                 t.1 += total;
             }
         }
-        let base = CompanyView { alerts, job_cards, boards: self.air.boards(), flights: self.air.flights(), locked_by_other: self.elsewhere, error: self.load_error.clone(), ..CompanyView::default() };
+        let base = CompanyView {
+            alerts,
+            job_cards,
+            boards: self.air.boards(),
+            flights: self.air.flights(),
+            missions: self.missions.clone(),
+            locked_by_other: self.elsewhere,
+            error: self.load_error.clone(),
+            ..CompanyView::default()
+        };
         let Some(s) = &self.state else { return base };
         CompanyView { company: Some(s.company.clone()), jobs: s.jobs.clone(), roles: s.roles.clone(), ..base }
     }

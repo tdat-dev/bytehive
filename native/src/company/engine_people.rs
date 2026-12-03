@@ -238,10 +238,22 @@ impl Engine {
                 return;
             }
         };
+        if matches!(
+            req,
+            CompanyRequest::TeamPost { .. } | CompanyRequest::StageSubmit { .. } | CompanyRequest::StageVerdict { .. }
+        ) {
+            self.apply_mission_request(host, &req);
+            return;
+        }
         let r = super::super::reduce::apply_request(s, &req);
         // What is handed to someone other than its sender flies to them (engine.ts).
         let (ts, from) = match &req {
-            CompanyRequest::Message { ts, from, .. } | CompanyRequest::Plan { ts, from, .. } | CompanyRequest::JobDone { ts, from, .. } => (*ts, from.clone()),
+            CompanyRequest::Message { ts, from, .. }
+            | CompanyRequest::Plan { ts, from, .. }
+            | CompanyRequest::JobDone { ts, from, .. }
+            | CompanyRequest::TeamPost { ts, from, .. }
+            | CompanyRequest::StageSubmit { ts, from, .. }
+            | CompanyRequest::StageVerdict { ts, from, .. } => (*ts, from.clone()),
         };
         let now = host.now_ms();
         for e in &r.effects {
@@ -305,6 +317,110 @@ impl Engine {
         let key = format!("files-{}", people.iter().map(|p| p.id.as_str()).collect::<Vec<_>>().join(","));
         self.begin(host, op, key, "Writing the people's files".into());
     }
+    /// Applies TeamPost, StageSubmit, or StageVerdict to a Mission pipeline and
+    /// automatically wakes the QA reviewer, downstream specialists, or CEO.
+    fn apply_mission_request(&mut self, host: &mut dyn Host, req: &CompanyRequest) {
+        use super::super::mission::{SubmitOutcome, VerdictOutcome, apply_post, apply_submit, apply_verdict, persist_everywhere};
+        let Some((company, max_returns)) = self.state.as_ref().map(|s| (s.company.clone(), s.company.limits.max_returns)) else {
+            return;
+        };
+        let mut effects: Vec<Effect> = Vec::new();
+        match req {
+            CompanyRequest::TeamPost { ts, from, job, stage, text, artifact } => {
+                let Some(sender) = person_by_id(&company, from) else { return };
+                let Some(m) = self.missions.get_mut(job) else { return };
+                apply_post(m, sender, stage.clone(), text.clone(), artifact.clone(), *ts);
+                persist_everywhere(&self.root, &company, m);
+                self.changed();
+            }
+            CompanyRequest::StageSubmit { ts, from, job, stage, handoff, artifact } => {
+                let Some(sender) = person_by_id(&company, from) else { return };
+                let Some(m) = self.missions.get_mut(job) else { return };
+                let outcome = apply_submit(m, sender, stage, handoff.clone(), artifact.clone(), *ts);
+                persist_everywhere(&self.root, &company, m);
+                self.changed();
+                match outcome {
+                    SubmitOutcome::UnknownStage => {
+                        effects.push(Effect::Deliver { person_id: sender.id.clone(), text: format!("Unknown stage {stage} in mission {job}. Check mission_status.") });
+                    }
+                    SubmitOutcome::NeedsReview { reviewer_id, stage_id, stage_title, submitter_name, handoff, artifact } => {
+                        let art = artifact.as_deref().map(|a| format!(" Artifact: {a}.")).unwrap_or_default();
+                        effects.push(Effect::Deliver {
+                            person_id: reviewer_id,
+                            text: format!(
+                                "[Mission {job} · Review Needed] {submitter_name} submitted stage \"{stage_title}\" ({stage_id}).{art} Handoff: {handoff} Inspect the work and call stage_verdict."
+                            ),
+                        });
+                    }
+                    SubmitOutcome::Advanced { unblocked, all_done } => {
+                        for w in unblocked {
+                            let text = format_stage_wake(job, &w);
+                            effects.push(Effect::Deliver { person_id: w.person_id, text });
+                        }
+                        if all_done {
+                            effects.push(Effect::Deliver {
+                                person_id: FOUNDER_ID.into(),
+                                text: format!("[Mission {job}] Every stage is done. Check mission_status and call job_finish with a summary for the owner."),
+                            });
+                        }
+                    }
+                }
+            }
+            CompanyRequest::StageVerdict { ts, from, job, stage, pass, notes } => {
+                let Some(sender) = person_by_id(&company, from) else { return };
+                let Some(m) = self.missions.get_mut(job) else { return };
+                let outcome = apply_verdict(m, sender, stage, *pass, notes.clone(), max_returns, *ts);
+                persist_everywhere(&self.root, &company, m);
+                self.changed();
+                match outcome {
+                    VerdictOutcome::UnknownStage => {
+                        effects.push(Effect::Deliver { person_id: sender.id.clone(), text: format!("Unknown stage {stage} in mission {job}. Check mission_status.") });
+                    }
+                    VerdictOutcome::Passed { unblocked, all_done } => {
+                        for w in unblocked {
+                            let text = format_stage_wake(job, &w);
+                            effects.push(Effect::Deliver { person_id: w.person_id, text });
+                        }
+                        if all_done {
+                            effects.push(Effect::Deliver {
+                                person_id: FOUNDER_ID.into(),
+                                text: format!("[Mission {job}] Final QA passed and all stages are complete. Check mission_status and call job_finish for the owner."),
+                            });
+                        }
+                    }
+                    VerdictOutcome::Returned { owner_id, stage_id, stage_title, returns, notes } => {
+                        if let Some(pid) = owner_id {
+                            effects.push(Effect::Deliver {
+                                person_id: pid,
+                                text: format!(
+                                    "[Mission {job} · QA Returned #{returns}] Stage \"{stage_title}\" ({stage_id}) needs fixes: {notes}. Fix and call stage_submit again."
+                                ),
+                            });
+                        }
+                    }
+                    VerdictOutcome::Escalated { stage_id, stage_title, returns, notes } => {
+                        effects.push(Effect::Owner {
+                            key: format!("stage-blocked-{job}-{stage_id}"),
+                            text: format!("Mission {job}: stage \"{stage_title}\" was returned {returns} times and is blocked ({notes})."),
+                        });
+                        effects.push(Effect::Deliver {
+                            person_id: FOUNDER_ID.into(),
+                            text: format!("[Mission {job} · Escalated] Stage \"{stage_title}\" ({stage_id}) failed review {returns} times: {notes}. Coordinate with the owner."),
+                        });
+                    }
+                }
+            }
+            _ => {}
+        }
+        self.run(host, effects);
+    }
+}
+
+pub(crate) fn format_stage_wake(job_id: &str, w: &super::super::mission::WakeStage) -> String {
+    let inputs = if w.input_artifacts.is_empty() { String::new() } else { format!(" Read inputs: {}.", w.input_artifacts.join(", ")) };
+    let out = w.output_artifact.as_deref().map(|a| format!(" Write deliverable to: {a}.")).unwrap_or_default();
+    let handoff = w.upstream_handoff.as_deref().map(|h| format!(" Upstream handoff: {h}")).unwrap_or_default();
+    format!("[Mission {job_id} · Stage {}] You are up for \"{}\".{inputs}{out}{handoff} Call stage_submit when done.", w.stage_id, w.title)
 }
 
 /// The Founder's id, for the owner actions that always start with it.

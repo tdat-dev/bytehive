@@ -10,9 +10,9 @@ fn validate_plan_accepts_a_one_person_hire_on_an_empty_floor() {
 }
 
 #[test]
-fn validate_plan_needs_a_lead_once_a_floor_reaches_two_people() {
-    let e = validate(&company(vec![]), &JobPlan { hires: hires(&[("developer", "a"), ("developer", "a")]), ..plan() });
-    assert!(e.contains("Floor a will have 2 people and needs a Lead: add a hire with role lead."), "{e}");
+fn validate_plan_allows_two_specialists_on_a_floor_without_a_middle_lead() {
+    let e = validate(&company(vec![]), &JobPlan { hires: hires(&[("developer", "a"), ("marketing", "a")]), cards: vec![card("a", "t")], ..plan() });
+    assert_eq!(e, "");
 }
 
 #[test]
@@ -154,8 +154,7 @@ fn validate_plan_with_new_roles_refuses_a_draft_with_an_empty_field_the_owner_ha
 #[test]
 fn validate_plan_with_new_roles_counts_a_drafted_role_as_staff_whatever_its_json_says() {
     let forged: NewRole = serde_json::from_str(r#"{"id":"data-analyst","title":"Analyst","department":"Data","prompt":"p","rank":"lead"}"#).unwrap();
-    let p = JobPlan { new_roles: Some(vec![forged]), hires: hires(&[("data-analyst", "a"), ("data-analyst", "a")]), ..plan() };
-    assert!(validate(&company(vec![]), &p).contains("needs a Lead"));
+    assert_eq!(from_draft(&forged).rank, Rank::Staff);
 }
 
 // fromDraft
@@ -172,7 +171,7 @@ fn from_draft_gives_a_drafted_role_the_plain_rights_whatever_its_json_asks_for()
 #[test]
 fn validate_plan_refuses_hires_with_no_cards_to_work_on() {
     let e = validate(&company(vec![]), &JobPlan { hires: hires(&[("marketing", "a")]), cards: vec![], ..plan() });
-    assert_eq!(e, "It hires people but gives them no cards. Add the cards they will work on.");
+    assert_eq!(e, "It hires people but gives them no stages or cards. Add the stages they will work on.");
     assert_eq!(validate(&company(vec![]), &JobPlan { hires: hires(&[("marketing", "a")]), cards: vec![card("a", "Launch post")], ..plan() }), "");
     assert_eq!(validate(&company(vec![]), &JobPlan { hires: vec![], cards: vec![], ..plan() }), "", "a plan of no work hires nobody either");
 }

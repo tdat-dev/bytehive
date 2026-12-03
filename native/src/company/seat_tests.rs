@@ -38,7 +38,7 @@ fn a_persons_seat_builds_their_args_and_env_from_their_files() {
     let root = t.path().join("company");
     seated(&root);
     let server = Path::new("C:\\app\\mcp-server\\bytehive-mcp.mjs");
-    let (args, env) = seat_launch(&root, "C:\\Users\\o", "p1", server).unwrap();
+    let (args, env) = seat_launch(&root, "C:\\Users\\o", "p1", server, None, "").unwrap();
     let dir = root.join("people").join("p1");
     let at = |flag: &str| args.iter().position(|a| a == flag).map(|i| args[i + 1].clone());
     assert_eq!(at("--append-system-prompt-file"), Some(dir.join("prompt.md").to_string_lossy().into_owned()));
@@ -56,7 +56,7 @@ fn a_persons_seat_builds_their_args_and_env_from_their_files() {
 fn the_founders_seat_gets_the_founders_settings() {
     let t = tempfile::tempdir().unwrap();
     seated(t.path());
-    let (args, _) = seat_launch(t.path(), "C:\\Users\\o", FOUNDER_ID, Path::new("s.mjs")).unwrap();
+    let (args, _) = seat_launch(t.path(), "C:\\Users\\o", FOUNDER_ID, Path::new("s.mjs"), None, "").unwrap();
     let settings = t.path().join("people").join(FOUNDER_ID).join("settings.json");
     assert!(args.windows(2).any(|w| w[0] == "--settings" && w[1] == settings.to_string_lossy()), "{args:?}");
 }
@@ -65,11 +65,11 @@ fn the_founders_seat_gets_the_founders_settings() {
 fn a_seat_for_someone_not_on_the_roster_or_with_no_role_has_no_launch() {
     let t = tempfile::tempdir().unwrap();
     seated(t.path());
-    assert!(seat_launch(t.path(), "C:\\Users\\o", "ghost", Path::new("s.mjs")).unwrap_err().contains("ghost"));
+    assert!(seat_launch(t.path(), "C:\\Users\\o", "ghost", Path::new("s.mjs"), None, "").unwrap_err().contains("ghost"));
     let mut c = company();
     c.people[1].role = "gone".into();
     store::save_company(t.path(), &c).unwrap();
-    assert!(seat_launch(t.path(), "C:\\Users\\o", "p1", Path::new("s.mjs")).unwrap_err().contains("gone"));
+    assert!(seat_launch(t.path(), "C:\\Users\\o", "p1", Path::new("s.mjs"), None, "").unwrap_err().contains("gone"));
 }
 
 #[test]

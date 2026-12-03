@@ -21,7 +21,7 @@ fn job(status: JobStatus) -> Job {
 }
 
 fn plan(summary: &str, cards: Vec<PlanCard>, hires: Vec<Hire>) -> JobPlan {
-    JobPlan { summary: summary.into(), cards, hires, token_cap: None, new_roles: None, reuse: None, extra: Map::new() }
+    JobPlan { summary: summary.into(), cards, stages: Vec::new(), hires, token_cap: None, new_roles: None, reuse: None, extra: Map::new() }
 }
 
 fn card(floor: &str, title: &str) -> PlanCard {
@@ -89,6 +89,10 @@ fn shows_what_you_are_approving_hires_cards_per_floor_the_cap_and_every_new_role
         look: Look::default(),
         prompt: String::new(),
         skills: Vec::new(),
+        mcp_servers: Vec::new(),
+        writable_paths: Vec::new(),
+        handoff_template: None,
+        memory: None,
     };
     let roles = [qa];
     let rows = needs_you(&[j], &[], &Names { floors: &floors, roles: &roles }, none_merged);

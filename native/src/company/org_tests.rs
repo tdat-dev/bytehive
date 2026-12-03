@@ -14,6 +14,10 @@ fn role(id: &str, rank: Rank) -> RoleDef {
         look: Look { shirt: "#fff".into(), hair: "#000".into(), prop: "none".into(), edited: None, ..Default::default() },
         prompt: "p".into(),
         skills: vec![],
+        mcp_servers: vec![],
+        writable_paths: vec![],
+        handoff_template: None,
+        memory: None,
     }
 }
 
@@ -50,7 +54,7 @@ fn company(people: Vec<Person>) -> Company {
 }
 
 fn plan() -> JobPlan {
-    JobPlan { summary: "s".into(), cards: vec![], hires: vec![], token_cap: None, new_roles: None, reuse: None, extra: Map::new() }
+    JobPlan { summary: "s".into(), cards: vec![], stages: vec![], hires: vec![], token_cap: None, new_roles: None, reuse: None, extra: Map::new() }
 }
 
 fn hire(role: &str, floor: &str) -> Hire {
@@ -90,10 +94,18 @@ fn can_message_lets_a_person_reach_their_boss_and_their_reports() {
 }
 
 #[test]
-fn can_message_stops_peers_skips_and_other_floors() {
-    let c = company(vec![person("l1", Rank::Lead, Some("a"), F), person("d1", Rank::Staff, Some("a"), Some("l1")), person("d2", Rank::Staff, Some("a"), Some("l1")), person("l2", Rank::Lead, Some("b"), F)]);
-    assert!(!can_message(&c, "d1", "d2"));
-    assert!(!can_message(&c, "d1", FOUNDER_ID));
+fn can_message_allows_same_floor_peers_and_ceo_while_blocking_cross_floor_staff() {
+    let c = company(vec![
+        person("l1", Rank::Lead, Some("a"), F),
+        person("d1", Rank::Staff, Some("a"), Some("l1")),
+        person("d2", Rank::Staff, Some("a"), Some("l1")),
+        person("l2", Rank::Lead, Some("b"), F),
+        person("d3", Rank::Staff, Some("b"), Some("l2")),
+    ]);
+    assert!(can_message(&c, "d1", "d2"));
+    assert!(can_message(&c, "d1", FOUNDER_ID));
+    assert!(can_message(&c, FOUNDER_ID, "d1"));
+    assert!(!can_message(&c, "d1", "d3"));
     assert!(!can_message(&c, "l1", "l2"));
 }
 
@@ -118,8 +130,10 @@ fn resolve_targets_sends_a_message_with_no_target_to_the_boss_or_the_reports_of_
 
 #[test]
 fn resolve_targets_explains_a_refusal_in_words_the_agent_can_act_on() {
-    let e = resolve_targets(&two(), "d1", Some("Founder")).unwrap_err();
-    assert_eq!(e, "You cannot message Founder directly. Send it to L1 and they will pass it on.");
+    let mut c = two();
+    c.people.push(person("d2", Rank::Staff, Some("b"), F));
+    let e = resolve_targets(&c, "d1", Some("D2")).unwrap_err();
+    assert_eq!(e, "You cannot message D2 directly. Send it to L1 and they will pass it on.");
 }
 
 #[test]

@@ -49,8 +49,10 @@ impl Inbox {
             crate::import::finish(&found, n);
             n
         });
+        let mut company = company::CompanyUi::default();
+        company.open = true;
         let mut inbox = Self {
-            home: fleet.seats.is_empty(),
+            home: false,
             compose: None,
             popup: None,
             settings: None,
@@ -67,7 +69,7 @@ impl Inbox {
             scheduler: None,
             board: None,
             conductor: Default::default(),
-            company: Default::default(),
+            company,
             limits: limits::LimitGuard::default(),
             updates: updates::Updates::default(),
             notices: notices::Notices::default(),

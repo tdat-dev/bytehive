@@ -13,10 +13,12 @@ mod rail;
 mod rows;
 mod source;
 mod state;
+mod studio;
 mod tags3d;
 mod tidy;
 mod view;
 mod words;
+mod workspace;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -28,7 +30,7 @@ use gpui_kit::component::Sizable as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::style::{haze, icon, tip};
+use super::style::{haze, tip};
 use super::{DOCK_H, Inbox, chrome};
 use crate::fleet::now_ms;
 
