@@ -3,6 +3,7 @@
 //! bundled MCP server and the owner's company carry over unchanged.
 
 pub mod alerts;
+pub mod chat;
 pub mod drive;
 pub mod engine;
 pub mod fleet_host;

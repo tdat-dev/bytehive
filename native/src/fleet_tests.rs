@@ -17,6 +17,7 @@ fn spec(cli: &str, role: Option<&str>) -> Spec {
         merged_into: None,
         role: role.map(Into::into),
         person: None,
+        company_root: None,
     }
 }
 

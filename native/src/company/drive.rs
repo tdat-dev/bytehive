@@ -7,7 +7,9 @@
 use super::host::{Done, Loaded, Op};
 use crate::fleet::Fleet;
 use gpui_kit::App;
-use std::sync::Mutex;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 
 /// git's exclude file is one per repo, and floors share repos: one at a time.
 static EXCLUDING: Mutex<()> = Mutex::new(());
@@ -15,12 +17,13 @@ static EXCLUDING: Mutex<()> = Mutex::new(());
 /// One board change at a time, so two changes to one board never cross.
 static BOARDS: Mutex<()> = Mutex::new(());
 
-/// What slow work left for the next tick. One engine runs per app.
-static BACK: Mutex<Back> = Mutex::new(Back { done: Vec::new(), ready: Vec::new() });
+/// Per-project background queues so multiple isolated Project Teams never mix Done/Ready events.
+static BACKS: OnceLock<Mutex<HashMap<PathBuf, Back>>> = OnceLock::new();
 
 /// A seat to make ready before it starts.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Prepare {
+    pub company_root: PathBuf,
     pub seat: String,
     pub person: String,
     pub name: String,
@@ -41,13 +44,14 @@ pub(crate) struct Ready {
     pub worktree: Option<Result<(String, String), String>>,
 }
 
+#[derive(Default)]
 pub(crate) struct Back {
     pub done: Vec<Done>,
     pub ready: Vec<Ready>,
 }
 
-fn back() -> std::sync::MutexGuard<'static, Back> {
-    BACK.lock().unwrap_or_else(|p| p.into_inner())
+fn backs() -> std::sync::MutexGuard<'static, HashMap<PathBuf, Back>> {
+    BACKS.get_or_init(|| Mutex::new(HashMap::new())).lock().unwrap_or_else(|p| p.into_inner())
 }
 
 /// Run one piece of slow work, blocking. Off the UI thread only.
@@ -105,7 +109,7 @@ fn load(root: &std::path::Path) -> Result<Loaded, String> {
 pub(crate) fn prepare(p: &Prepare) -> Ready {
     let trust = if p.claude { super::trust::trust_folder(&p.dir) } else { Ok(()) };
     // The company read and the person's files written here, not at the start.
-    super::seat::prepare(&p.seat, &p.person);
+    super::seat::prepare(&p.seat, &p.person, &p.company_root);
     let worktree = p.worktree.then(|| {
         let root = agent_core::git::repo_root(std::path::Path::new(&p.dir)).ok_or_else(|| "the project is not a git repo".to_string())?;
         let branch = crate::worktree::branch_name(&p.name, &p.seat);
@@ -115,28 +119,31 @@ pub(crate) fn prepare(p: &Prepare) -> Ready {
 }
 
 /// Run slow work on a thread of its own; its result waits for the next tick.
-pub(crate) fn begin(op: Op) {
+pub(crate) fn begin(root: &Path, op: Op) {
+    let key = root.to_path_buf();
     std::thread::spawn(move || {
         let done = run_op(op);
-        back().done.push(done);
+        backs().entry(key).or_default().done.push(done);
     });
 }
 
 /// Make a seat's folder ready on a thread of its own; the next tick starts it.
-pub(crate) fn make_ready(p: Prepare) {
+pub(crate) fn make_ready(root: &Path, p: Prepare) {
+    let key = root.to_path_buf();
     std::thread::spawn(move || {
         let ready = prepare(&p);
-        back().ready.push(ready);
+        backs().entry(key).or_default().ready.push(ready);
     });
 }
 
-/// Start a seat whose folder is ready, then hand over everything finished.
-/// One seat a tick: a start holds the UI thread for tens of ms (a ConPTY and a
-/// process), so a plan's hires start in turn instead of freezing one frame.
-pub(crate) fn take(fleet: &mut Fleet, cx: &mut App) -> Vec<Done> {
-    let next = one_ready(&mut back().ready);
+/// Start a seat whose folder is ready, then hand over everything finished for this project root.
+pub(crate) fn take(root: &Path, fleet: &mut Fleet, cx: &mut App) -> Vec<Done> {
+    let (next, mut done) = {
+        let mut map = backs();
+        let entry = map.entry(root.to_path_buf()).or_default();
+        (one_ready(&mut entry.ready), std::mem::take(&mut entry.done))
+    };
     let started: Vec<Done> = next.into_iter().map(|r| start_ready(fleet, cx, r)).collect();
-    let mut done = std::mem::take(&mut back().done);
     done.extend(started);
     done
 }

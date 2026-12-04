@@ -120,4 +120,5 @@ export type CompanyRequest =
   | { type: "job-done"; ts: number; from: string; job: string; summary: string }
   | { type: "team-post"; ts: number; from: string; job: string; stage?: string; text: string; artifact?: string }
   | { type: "stage-submit"; ts: number; from: string; job: string; stage: string; handoff: string; artifact?: string }
-  | { type: "stage-verdict"; ts: number; from: string; job: string; stage: string; pass: boolean; notes: string };
+  | { type: "stage-verdict"; ts: number; from: string; job: string; stage: string; pass: boolean; notes: string }
+  | { type: "room-post"; ts: number; from: string; room: string; text: string; notify?: string[]; pinKind?: string; pinText?: string; resolvePin?: string; artifact?: string };

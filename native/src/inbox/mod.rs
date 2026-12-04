@@ -364,14 +364,13 @@ impl Inbox {
         cx.notify();
     }
 
-    /// Switch active project folder; stay in Team Workspace when it is open.
+    /// Switch active project folder; stay in its isolated Project Team when Team Workspace is open.
     pub(super) fn open_project(&mut self, dir: String, window: &mut Window, cx: &mut Context<Self>) {
-        self.prefs.open_project(&dir);
         if self.company.open {
-            let _ = self.co_engine(cx, |e, host| e.connect_project(host, &dir));
-            cx.notify();
+            self.co_switch_project(dir, cx);
             return;
         }
+        self.prefs.open_project(&dir);
         if let Some(index) = self.fleet.seats.iter().position(|s| presets::same_folder(&s.spec.cwd, &dir)) {
             self.open_agent(index, window, cx);
         } else {

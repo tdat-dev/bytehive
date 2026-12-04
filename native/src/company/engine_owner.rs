@@ -124,8 +124,14 @@ impl Engine {
         }
     }
 
-    /// The owner gives the Founder a job.
+    /// The owner gives the Founder a job (optionally scoped to a specific project floor).
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn give_job(&mut self, host: &mut dyn Host, ask: &str) -> Result<(), String> {
+        self.give_job_on_floor(host, ask, None)
+    }
+
+    /// The owner gives the Founder a job targeted at `floor_id` (when chosen in the Project Switcher).
+    pub fn give_job_on_floor(&mut self, host: &mut dyn Host, ask: &str, floor_id: Option<&str>) -> Result<(), String> {
         self.running()?;
         if ask.trim().is_empty() {
             return Ok(());
@@ -143,9 +149,19 @@ impl Engine {
         self.sync_floors(host);
         self.exclude_floors(host);
         let Some(s) = &self.state else { return Ok(()) };
-        let (r, job) = new_job(s, ask, host.now_ms().max(0) as u64);
+        let scoped_ask = match floor_id.and_then(|fid| s.company.floors.iter().find(|f| f.id == fid)) {
+            Some(fl) => format!("[Project: {} (floor: {}, dir: {})]\n{}", fl.name, fl.id, fl.dir, ask.trim()),
+            None => ask.to_string(),
+        };
+        let now = host.now_ms().max(0) as u64;
+        let (r, job) = new_job(s, &scoped_ask, now);
+        let job_id = job.id.clone();
         self.state = Some(r.state);
         self.try_persist(host, &[job]);
+        // Mirror the new mission prompt into the mission room & #team-hq so chat stays unified.
+        let mroom = Self::room_for_mission(&job_id);
+        self.mirror_to_room(&mroom, floor_id, now, "owner", "You", "owner", "owner", ask.trim(), None, None);
+        self.mirror_to_room(super::super::chat::HQ_ROOM, floor_id, now, "owner", "You", "owner", "owner", &format!("[Mission {job_id}] {}", ask.trim()), None, None);
         self.run(host, r.effects);
         Ok(())
     }

@@ -44,13 +44,24 @@ pub(in crate::inbox) enum RightPanel {
 pub(in crate::inbox) enum CenterView {
     #[default]
     Ceo,
+    ProjectRoom(String),
     Mission(String),
     Agent(String),
     Solo(usize),
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(in crate::inbox) enum ComposerMode {
+    #[default]
+    Chat,
+    Mission,
+    Solo,
+}
+
 #[derive(Clone, Debug)]
 pub(in crate::inbox) struct OwnerNote {
+    /// Canonical project key so notes never bleed across isolated projects.
+    pub project: String,
     /// "founder", a specialist person id, or "solo:<seat_id>".
     pub target: String,
     pub text: String,
@@ -62,8 +73,22 @@ pub(in crate::inbox) struct CompanyUi {
     pub open: bool,
     /// Active top-level tab: Workspace (CEO + Missions), Team Studio, or Office 3D.
     pub page_tab: TeamTab,
-    /// Active room inside the Center Stage (CEO, Mission, Specialist, or Quick Solo).
+    /// Active room inside the Center Stage (CEO, Project Group, Mission, Specialist, or Quick Solo).
     pub center: CenterView,
+    /// Currently selected project folder (each project owns an isolated Team Engine).
+    pub active_project: Option<String>,
+    /// Ordered list of opened project workspaces shown on the far-left Project Rail.
+    pub project_list: Vec<String>,
+    /// Whether `project_list` has been seeded from saved prefs once.
+    pub projects_booted: bool,
+    /// Whether the inline Project Switcher dropdown is open.
+    pub project_menu: bool,
+    /// Composer submission mode: Chat (room discussion, no Job), Mission (CEO DAG), or Solo (1 Agent).
+    pub composer_mode: ComposerMode,
+    /// Optional lossless KeyPoint pin type attached to the owner's next chat message.
+    pub pin_next: Option<crate::company::chat::KeyPointKind>,
+    /// Whether the collapsible Pinned Key Points bar is temporarily hidden.
+    pub pins_hidden: bool,
     /// Currently selected Mission/Job id in the Workspace center stage.
     pub selected_mission: Option<String>,
     /// Unified composer mode: false = Team (CEO / direct specialist), true = Quick Solo (1 Agent).
@@ -88,6 +113,13 @@ pub(in crate::inbox) struct CompanyUi {
     pub right_panel: RightPanel,
     /// Expanded collapsible receipt/trace cards in the conversation feed.
     pub expanded_traces: HashSet<String>,
+    /// Tracks which room each teammate was last addressed in ("<project_key>:<person_id>" -> room_id)
+    /// so CLI replies are automatically captured & persisted into that room on turn completion.
+    pub last_reply_room: HashMap<String, String>,
+    /// Tracks teammates/solo seats currently in Working state so we detect turn completion.
+    pub was_working: HashSet<String>,
+    /// Last cleaned reply snapshot already persisted per seat key, preventing duplicates.
+    pub last_captured: HashMap<String, String>,
     /// Shared Team Brain editor state.
     pub brain_input: Option<Entity<TextareaState>>,
     pub brain_loaded: bool,
@@ -96,9 +128,12 @@ pub(in crate::inbox) struct CompanyUi {
     pub studio: Option<super::studio::StudioState>,
     /// The person whose desk is on the stage, for the crumb back.
     pub desk: Option<String>,
-    pub engine: Option<crate::company::engine::Engine>,
-    /// The engine's view as of its change count: a frame reads this, not a fresh clone.
-    pub view: std::cell::RefCell<Option<(u64, crate::company::engine::CompanyView)>>,
+    /// One completely isolated Engine per project folder (keyed by store::project_key).
+    pub engines: HashMap<String, crate::company::engine::Engine>,
+    /// Maps store::project_key -> original project folder path for background ticks.
+    pub engine_dirs: HashMap<String, String>,
+    /// Cached view for the active project as of its change count.
+    pub view: std::cell::RefCell<Option<(String, u64, crate::company::engine::CompanyView)>>,
     /// The fixture company a debug build shows with BYTEHIVE_COMPANY_DEMO=1, in place of the engine.
     pub demo: Option<super::demo::Demo>,
     /// When the engine last ticked.
@@ -136,8 +171,8 @@ pub(in crate::inbox) struct CompanyUi {
     /// The owner pressed a key or clicked since start: the app stays where they are.
     pub touched: bool,
     pub subs: Vec<Subscription>,
-    /// What each person has used in fresh tokens, by person id, and when it was last read.
-    pub fresh: HashMap<String, Option<u64>>,
+    /// What each person has used in fresh tokens, keyed by project_key -> person_id.
+    pub fresh: HashMap<String, HashMap<String, Option<u64>>>,
     pub fresh_at: u64,
     pub fresh_busy: bool,
     /// Where the 3D office's camera is: the Building or one floor.
@@ -198,7 +233,9 @@ impl Inbox {
     /// office one level up. The page itself stays.
     pub(in crate::inbox) fn company_escape(&mut self, cx: &mut Context<Self>) -> bool {
         let co = &mut self.company;
-        let closed_ui = co.ai_picker.take().is_some() || std::mem::take(&mut co.room_menu);
+        let closed_ui = co.ai_picker.take().is_some()
+            || std::mem::take(&mut co.room_menu)
+            || std::mem::take(&mut co.project_menu);
         let done = closed_ui || co.confirm.take().is_some() || co.menu.take().is_some();
         if done {
             cx.notify();
@@ -290,12 +327,159 @@ impl Inbox {
         cx.notify();
     }
 
-    /// Applies one AI CLI across the CEO, all specialists, and all Role Packs.
+    /// Populates the per-project list once from saved prefs (only existing directories, deduplicated).
+    pub(super) fn co_ensure_projects(&mut self) {
+        if self.company.projects_booted {
+            return;
+        }
+        self.company.projects_booted = true;
+        let mut seen: Vec<String> = Vec::new();
+        let mut push_dir = |dir: &str| {
+            let d = dir.trim();
+            if d.is_empty() || !std::path::Path::new(d).is_dir() {
+                return;
+            }
+            if !seen.iter().any(|x| crate::presets::same_folder(x, d)) {
+                seen.push(d.to_string());
+            }
+        };
+        if let Some(cur) = self.prefs.project.clone() {
+            push_dir(&cur);
+        }
+        for r in self.prefs.recents.clone() {
+            push_dir(&r);
+        }
+        if self.company.active_project.is_none() {
+            self.company.active_project = seen.first().cloned();
+        }
+        self.company.project_list = seen;
+        if let Some(dir) = self.company.active_project.clone() {
+            self.co_restore_room(&dir);
+        }
+    }
+
+    /// Encodes a CenterView as a stable room key persisted per project in `prefs.last_room`.
+    fn encode_center_room(center: &CenterView) -> Option<String> {
+        match center {
+            CenterView::Ceo => Some("hq".into()),
+            CenterView::ProjectRoom(fid) => Some(format!("proj:{fid}")),
+            CenterView::Mission(jid) => Some(format!("mission:{jid}")),
+            CenterView::Agent(pid) => Some(format!("dm:{pid}")),
+            CenterView::Solo(_) => None,
+        }
+    }
+
+    /// Restores the last opened room for `dir` so reopening the app lands right back in the old chat.
+    pub(super) fn co_restore_room(&mut self, dir: &str) {
+        let key = crate::company::store::project_key(dir);
+        let restored = match self.prefs.last_room.get(&key).map(String::as_str) {
+            Some("hq") => CenterView::Ceo,
+            Some(s) if let Some(fid) = s.strip_prefix("proj:") => CenterView::ProjectRoom(fid.to_string()),
+            Some(s) if let Some(jid) = s.strip_prefix("mission:") => {
+                self.company.selected_mission = Some(jid.to_string());
+                CenterView::Mission(jid.to_string())
+            }
+            Some(s) if let Some(pid) = s.strip_prefix("dm:") => CenterView::Agent(pid.to_string()),
+            _ => CenterView::Ceo,
+        };
+        self.company.center = restored;
+    }
+
+    /// Switches the active chat room inside the current project and persists it to `prefs.last_room`.
+    pub(super) fn co_set_center(&mut self, center: CenterView, cx: &mut Context<Self>) {
+        if let Some(dir) = self.co_active_dir()
+            && let Some(tag) = Self::encode_center_room(&center)
+        {
+            let key = crate::company::store::project_key(&dir);
+            if self.prefs.last_room.get(&key).map(String::as_str) != Some(tag.as_str()) {
+                self.prefs.last_room.insert(key, tag);
+                self.prefs.save();
+            }
+        }
+        self.company.center = center;
+        self.company.ai_picker = None;
+        self.company.room_menu = false;
+        cx.notify();
+    }
+
+    /// Switches to (or creates) an isolated Project Team Workspace for `dir`.
+    pub(in crate::inbox) fn co_switch_project(&mut self, dir: String, cx: &mut Context<Self>) {
+        let dir = dir.trim().to_string();
+        if dir.is_empty() {
+            return;
+        }
+        self.co_ensure_projects();
+        if !self.company.project_list.iter().any(|d| crate::presets::same_folder(d, &dir)) {
+            self.company.project_list.push(dir.clone());
+        }
+        let changed = self.company.active_project.as_deref().is_none_or(|cur| !crate::presets::same_folder(cur, &dir));
+        self.company.active_project = Some(dir.clone());
+        self.company.project_menu = false;
+        self.prefs.open_project(&dir);
+        if changed {
+            self.company.right_panel = RightPanel::Decisions;
+            self.company.selected_mission = None;
+            self.company.ai_picker = None;
+            self.company.room_menu = false;
+            self.company.adding_specialist = false;
+            self.company.studio = None;
+            self.company.brain_loaded = false;
+            self.company.brain_status = None;
+            self.company.composer_mode = ComposerMode::Chat;
+            self.company.solo_mode = false;
+            self.company.level3d = crate::office3d::layout::Level::Building;
+            *self.company.view.borrow_mut() = None;
+            self.co_restore_room(&dir);
+        }
+        self.co_ensure_engine_for(&dir, cx);
+        let name = crate::fleet::project_of(&dir);
+        self.toast(format!("Switched to {name} Team."), cx);
+        cx.notify();
+    }
+
+    /// Removes a project from the Project Rail without deleting its saved team data on disk.
+    pub(super) fn co_close_project(&mut self, dir: &str, cx: &mut Context<Self>) {
+        self.company.project_list.retain(|d| !crate::presets::same_folder(d, dir));
+        self.prefs.recents.retain(|d| !crate::presets::same_folder(d, dir));
+        if self.prefs.project.as_deref().is_some_and(|p| crate::presets::same_folder(p, dir)) {
+            self.prefs.project = self.company.project_list.first().cloned();
+        }
+        self.prefs.save();
+        if self.company.active_project.as_deref().is_some_and(|p| crate::presets::same_folder(p, dir)) {
+            let next = self.company.project_list.first().cloned();
+            self.company.active_project = next;
+            self.company.center = CenterView::Ceo;
+            self.company.right_panel = RightPanel::Decisions;
+            self.company.selected_mission = None;
+            self.company.studio = None;
+            self.company.brain_loaded = false;
+            *self.company.view.borrow_mut() = None;
+        }
+        self.company.project_menu = false;
+        let name = crate::fleet::project_of(dir);
+        self.toast(format!("Closed {name} from workspace rail (saved team data kept on disk)."), cx);
+        cx.notify();
+    }
+
+    /// How many teammates in a given project's isolated team are currently actively working.
+    pub(super) fn co_project_working_count(&self, dir: &str, cx: &App) -> usize {
+        let Some(root) = self.co_root_for(dir) else { return 0 };
+        let root_str = root.to_string_lossy();
+        self.fleet
+            .seats
+            .iter()
+            .filter(|s| {
+                s.spec.person.is_some()
+                    && s.spec.company_root.as_deref().is_some_and(|r| crate::presets::same_folder(r, &root_str))
+                    && s.state(cx) == crate::inbox::State::Working
+            })
+            .count()
+    }
+
+    /// Applies one AI CLI across the CEO, all specialists, and all Role Packs of the ACTIVE project only.
     pub(super) fn co_set_team_ai(&mut self, cli: &str, cx: &mut Context<Self>) {
         let people: Vec<String> = self
-            .company
-            .engine
-            .as_ref()
+            .co_active_engine()
             .and_then(|e| e.view().company)
             .map(|c| c.people.into_iter().map(|p| p.id).collect())
             .unwrap_or_default();
@@ -309,49 +493,31 @@ impl Inbox {
             self.prefs.default_cli = cli.to_string();
             self.prefs.save();
             let label = crate::presets::preset(cli).map(|p| p.label).unwrap_or(cli);
-            self.toast(format!("All team roles now use {label}."), cx);
+            self.toast(format!("All team roles on this project now use {label}."), cx);
         }
         cx.notify();
     }
 
-    /// Opens the native folder picker to connect a project folder directly to the Team Workspace.
-    pub(super) fn co_pick_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let picked = cx.prompt_for_paths(PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: false,
-            prompt: Some("Choose project folder for your Team".into()),
+    /// Inserts an `@Name ` mention into the chat composer and focuses it.
+    pub(super) fn co_insert_mention(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(ask) = self.company.ask.clone() else { return };
+        let cur = ask.read(cx).value().to_string();
+        let prefix = if cur.is_empty() || cur.ends_with(' ') { "" } else { " " };
+        let next = format!("{cur}{prefix}@{name} ");
+        ask.update(cx, |a, cx| {
+            a.set_value(next, window, cx);
+            a.focus(window, cx);
         });
-        cx.spawn_in(window, async move |this, cx| {
-            if let Ok(Ok(Some(paths))) = picked.await
-                && let Some(path) = paths.first()
-            {
-                let dir = path.display().to_string();
-                let _ = this.update_in(cx, |this, _, cx| {
-                    this.prefs.open_project(&dir);
-                    let r = this.co_engine(cx, |e, host| e.connect_project(host, &dir).map(|_| ()));
-                    if this.co_result(r, cx) {
-                        let name = crate::fleet::project_of(&dir);
-                        this.toast(format!("Connected project {name}."), cx);
-                    }
-                    cx.notify();
-                });
-            }
-        })
-        .detach();
+        cx.notify();
     }
 
-    /// Hires a specialist directly onto the team roster with the chosen AI CLI.
-    pub(super) fn co_hire_specialist(&mut self, role_id: &str, cli: &str, cx: &mut Context<Self>) {
-        let res = self.co_engine(cx, |e, host| e.hire_specialist(host, role_id, cli));
+    /// Pins an existing chat message into the room's lossless Key Points ledger.
+    pub(super) fn co_pin_msg(&mut self, room_id: &str, seq: u64, kind: crate::company::chat::KeyPointKind, cx: &mut Context<Self>) {
+        let res = self.co_engine(cx, |e, host| e.pin_room_message(host, room_id, seq, kind));
         match res {
             Some(Ok(pid)) => {
-                self.company.adding_specialist = false;
-                self.company.ai_picker = None;
-                self.company.center = CenterView::Agent(pid);
-                self.company.inspect_console = false;
-                self.company.failure = None;
-                self.toast(format!("Added {role_id} specialist to your team."), cx);
+                self.company.pins_hidden = false;
+                self.toast(format!("Pinned as {pid} (preserved across compactions)."), cx);
             }
             Some(Err(why)) => {
                 self.company.failure = Some(why);
@@ -362,16 +528,75 @@ impl Inbox {
         cx.notify();
     }
 
-    /// Hires a full preset squad (Product, Engineering, or Growth) in 1 click.
+    /// Marks an open Key Point resolved.
+    pub(super) fn co_resolve_pin(&mut self, room_id: &str, pin_id: &str, cx: &mut Context<Self>) {
+        let res = self.co_engine(cx, |e, host| e.resolve_room_pin(host, room_id, pin_id));
+        if self.co_result(res, cx) {
+            self.toast(format!("Resolved {pin_id}."), cx);
+        }
+        cx.notify();
+    }
+
+    /// Resolves this isolated project's single floor id from its Engine.
+    fn co_current_floor_from_engine(&self) -> Option<(String, String)> {
+        let c = self.co_active_engine()?.view().company?;
+        c.floors.first().map(|f| (f.id.clone(), f.dir.clone()))
+    }
+
+    /// Opens the native folder picker to open or create an isolated Project Team Workspace.
+    pub(super) fn co_pick_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let picked = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Choose project folder (gets its own isolated Team)".into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = picked.await
+                && let Some(path) = paths.first()
+            {
+                let dir = path.display().to_string();
+                let _ = this.update_in(cx, |this, _, cx| {
+                    this.co_switch_project(dir, cx);
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// Hires a specialist directly onto the active project floor with the chosen AI CLI.
+    pub(super) fn co_hire_specialist(&mut self, role_id: &str, cli: &str, cx: &mut Context<Self>) {
+        let floor = self.co_current_floor_from_engine().map(|(id, _)| id);
+        let res = self.co_engine(cx, |e, host| e.hire_specialist(host, role_id, cli, floor.as_deref()));
+        match res {
+            Some(Ok(pid)) => {
+                self.company.adding_specialist = false;
+                self.company.ai_picker = None;
+                self.company.center = CenterView::Agent(pid);
+                self.company.inspect_console = false;
+                self.company.failure = None;
+                self.toast(format!("Added {role_id} specialist to active project."), cx);
+            }
+            Some(Err(why)) => {
+                self.company.failure = Some(why);
+                self.company.failed_at = now_ms();
+            }
+            None => {}
+        }
+        cx.notify();
+    }
+
+    /// Hires a full preset squad (Product, Engineering, or Growth) onto the active project floor in 1 click.
     pub(super) fn co_hire_squad(&mut self, squad_name: &str, role_ids: &[&str], cli: &str, cx: &mut Context<Self>) {
-        let res = self.co_engine(cx, |e, host| e.hire_squad(host, role_ids, cli));
+        let floor = self.co_current_floor_from_engine().map(|(id, _)| id);
+        let res = self.co_engine(cx, |e, host| e.hire_squad(host, role_ids, cli, floor.as_deref()));
         match res {
             Some(Ok(ids)) => {
                 self.company.adding_specialist = false;
                 self.company.ai_picker = None;
                 self.company.failure = None;
                 if ids.is_empty() {
-                    self.toast(format!("{squad_name} roles are already on your team."), cx);
+                    self.toast(format!("{squad_name} roles are already on this project."), cx);
                 } else {
                     self.toast(format!("Assembled {squad_name} ({} specialists).", ids.len()), cx);
                 }
@@ -405,13 +630,14 @@ impl Inbox {
     }
 
     /// Unified composer submit:
-    /// - Quick Solo mode: sends a follow-up if viewing a Solo room, else launches a new 1-Agent Solo room.
-    /// - Team mode: messages the focused Specialist directly when in an Agent room, else messages the CEO.
+    /// - Solo mode: sends a follow-up if viewing a Solo room, else launches a new 1-Agent Solo room on the active project.
+    /// - Mission mode: launches a formal CEO-planned Mission DAG scoped to the active project.
+    /// - Chat mode (default): posts directly to the active group/DM chat room with selective @mention wake & delta context (no bogus Job!).
     pub(super) fn co_submit_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.company.confirm.is_some() {
             return;
         }
-        if self.company.solo_mode {
+        if self.company.solo_mode || self.company.composer_mode == ComposerMode::Solo {
             if let CenterView::Solo(idx) = self.company.center
                 && idx < self.fleet.seats.len()
             {
@@ -421,36 +647,73 @@ impl Inbox {
             }
             return;
         }
-        if let CenterView::Agent(pid) = self.company.center.clone() {
-            self.co_message_person(&pid, window, cx);
+        if self.company.composer_mode == ComposerMode::Mission {
+            self.co_give(window, cx);
             return;
         }
-        // Slack-style @mention routing right inside #team-hq or #mission:
-        // "@Ana check the header spacing" routes directly to Ana while logging cleanly.
-        if let Some(ask) = self.company.ask.clone() {
-            let raw = ask.read(cx).value().trim().to_string();
-            if let Some(rest) = raw.strip_prefix('@') {
-                let target_word = rest.split_whitespace().next().unwrap_or("");
-                let matched = self
-                    .company
-                    .engine
-                    .as_ref()
-                    .and_then(|e| e.view().company)
-                    .and_then(|c| {
-                        c.people
-                            .into_iter()
-                            .find(|p| p.id != FOUNDER_ID && (p.name.eq_ignore_ascii_case(target_word) || p.role.eq_ignore_ascii_case(target_word)))
-                    });
-                if let Some(person) = matched {
-                    self.co_message_person(&person.id, window, cx);
-                    return;
+        self.co_post_chat(window, cx);
+    }
+
+    /// Posts the composer text to the active chat room (#team-hq, #<project>, #mission-<id>, or DM).
+    pub(super) fn co_post_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(ask) = self.company.ask.clone() else { return };
+        let text = ask.read(cx).value().to_string();
+        if text.trim().is_empty() {
+            return;
+        }
+        let active_floor = self.co_current_floor_from_engine().map(|(id, _)| id);
+        let room_id = match &self.company.center {
+            CenterView::Ceo => crate::company::chat::HQ_ROOM.to_string(),
+            CenterView::ProjectRoom(fid) => crate::company::chat::project_room_id(fid),
+            CenterView::Mission(jid) => crate::company::chat::mission_room_id(jid),
+            CenterView::Agent(pid) => crate::company::chat::dm_room_id(pid),
+            CenterView::Solo(_) => active_floor
+                .as_deref()
+                .map(crate::company::chat::project_room_id)
+                .unwrap_or_else(|| crate::company::chat::HQ_ROOM.to_string()),
+        };
+        let pin_kind = self.company.pin_next.take();
+        self.company.box_failure = None;
+        let res = self.co_engine(cx, |e, host| {
+            e.post_owner_chat(host, &room_id, active_floor.as_deref(), &text, pin_kind)
+        });
+        match res {
+            Some(Ok(())) => {
+                if let Some(pkey) = self.co_active_key() {
+                    if let Some(pid) = room_id.strip_prefix("dm-") {
+                        self.company.last_reply_room.insert(format!("{pkey}:{pid}"), room_id.clone());
+                    } else {
+                        let mentions = crate::company::chat::parse_mentions(&text);
+                        let mut tracked = false;
+                        if let Some(company) = self.co_active_engine().and_then(|e| e.view().company) {
+                            for tid in crate::company::chat::resolve_wake_targets(&company, "owner", active_floor.as_deref(), &mentions, &text) {
+                                self.company.last_reply_room.insert(format!("{pkey}:{tid}"), room_id.clone());
+                                tracked = true;
+                            }
+                        }
+                        if !tracked {
+                            self.company.last_reply_room.insert(format!("{pkey}:{FOUNDER_ID}"), room_id.clone());
+                        }
+                    }
+                }
+                if pin_kind.is_some() {
+                    self.company.pins_hidden = false;
+                }
+                if ask.read(cx).value() == text {
+                    ask.update(cx, |a, cx| a.set_value("", window, cx));
                 }
             }
+            Some(Err(why)) => {
+                self.company.box_failure = Some(why);
+                self.company.failed_at = now_ms();
+            }
+            None => {}
         }
-        self.co_give(window, cx);
+        cx.notify();
     }
 
     /// Sends a direct message to a specialist without leaving the Team Workspace.
+    #[allow(dead_code)]
     pub(super) fn co_message_person(&mut self, person_id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(ask) = self.company.ask.clone() else { return };
         let text = ask.read(cx).value().to_string();
@@ -460,7 +723,8 @@ impl Inbox {
         self.company.box_failure = None;
         let sent = self.co_engine(cx, |e, host| e.message_person(host, person_id, &text)).is_some();
         if sent {
-            self.company.owner_log.push(OwnerNote { target: person_id.to_string(), text: text.trim().to_string() });
+            let project = self.co_active_key().unwrap_or_default();
+            self.company.owner_log.push(OwnerNote { project, target: person_id.to_string(), text: text.trim().to_string() });
             if ask.read(cx).value() == text {
                 ask.update(cx, |a, cx| a.set_value("", window, cx));
             }
@@ -480,7 +744,10 @@ impl Inbox {
         }
         let seat_id = self.fleet.seats[index].spec.id.clone();
         self.queue_message(seat_id.clone(), text.trim().to_string(), cx);
-        self.company.owner_log.push(OwnerNote { target: format!("solo:{seat_id}"), text: text.trim().to_string() });
+        let project = self.co_active_key().unwrap_or_default();
+        self.company.owner_log.push(OwnerNote { project, target: format!("solo:{seat_id}"), text: text.trim().to_string() });
+        let trimmed = text.trim().to_string();
+        let _ = self.co_engine(cx, |e, host| e.append_solo_message(host, &seat_id, "owner", "You", &trimmed));
         if ask.read(cx).value() == text {
             ask.update(cx, |a, cx| a.set_value("", window, cx));
         }
@@ -495,13 +762,11 @@ impl Inbox {
             return;
         }
         let dir = self
-            .prefs
-            .project
-            .clone()
-            .or_else(|| self.company.engine.as_ref().and_then(|e| e.view().company).and_then(|c| c.floors.first().map(|f| f.dir.clone())))
-            .or_else(|| self.fleet.seats.first().map(|s| s.spec.cwd.clone()));
+            .co_active_dir()
+            .or_else(|| self.co_current_floor_from_engine().map(|(_, d)| d))
+            .or_else(|| self.prefs.project.clone());
         let Some(dir) = dir else {
-            self.company.box_failure = Some("Connect a project folder first using + Project in the sidebar.".into());
+            self.company.box_failure = Some("Open a project folder first using + in the left Project Rail.".into());
             self.company.failed_at = now_ms();
             cx.notify();
             return;
@@ -520,7 +785,10 @@ impl Inbox {
                 ask.update(cx, |a, cx| a.set_value("", window, cx));
                 if self.fleet.seats.len() > before_len {
                     let seat_id = self.fleet.seats[before_len].spec.id.clone();
-                    self.company.owner_log.push(OwnerNote { target: format!("solo:{seat_id}"), text: text.trim().to_string() });
+                    let project = self.co_active_key().unwrap_or_default();
+                    let trimmed = text.trim().to_string();
+                    self.company.owner_log.push(OwnerNote { project, target: format!("solo:{seat_id}"), text: trimmed.clone() });
+                    let _ = self.co_engine(cx, |e, host| e.append_solo_message(host, &seat_id, "owner", "You", &trimmed));
                     self.company.center = CenterView::Solo(before_len);
                 }
                 self.company.inspect_console = false;
@@ -542,6 +810,7 @@ impl Inbox {
         self.company.open = true;
         self.company.page_tab = TeamTab::Workspace;
         self.company.solo_mode = true;
+        self.company.composer_mode = ComposerMode::Solo;
         self.company.center = CenterView::Solo(index);
         self.company.inspect_console = false;
         cx.notify();
@@ -565,21 +834,24 @@ impl Inbox {
         }
         let Some(ask) = self.company.ask.clone() else { return };
         let text = ask.read(cx).value().to_string();
-        if text.trim().is_empty() || (self.company.engine.is_none() && self.company.demo.is_none()) {
+        if text.trim().is_empty() || (self.co_active_engine().is_none() && self.company.demo.is_none()) {
             return;
         }
         self.company.box_failure = None;
+        let floor = self.co_current_floor_from_engine().map(|(id, _)| id);
         let r = match &mut self.company.demo {
             Some(d) => Some(Ok(d.give_job(&text))),
-            None => self.co_engine(cx, |e, host| e.give_job(host, &text)),
+            None => self.co_engine(cx, |e, host| e.give_job_on_floor(host, &text, floor.as_deref())),
         };
         match r {
             Some(Ok(())) => {
-                self.company.owner_log.push(OwnerNote { target: FOUNDER_ID.into(), text: text.trim().to_string() });
+                let project = self.co_active_key().unwrap_or_default();
+                self.company.owner_log.push(OwnerNote { project, target: FOUNDER_ID.into(), text: text.trim().to_string() });
+                self.company.composer_mode = ComposerMode::Chat;
                 if ask.read(cx).value() == text {
                     ask.update(cx, |a, cx| a.set_value("", window, cx));
                 }
-                if let Some(latest) = self.company.engine.as_ref().and_then(|e| e.view().jobs.last().map(|j| j.id.clone())) {
+                if let Some(latest) = self.co_active_engine().and_then(|e| e.view().jobs.last().map(|j| j.id.clone())) {
                     self.company.selected_mission = Some(latest.clone());
                     self.company.center = CenterView::Mission(latest);
                 }
@@ -683,7 +955,7 @@ impl Inbox {
     /// their own worktree, a fresh one if theirs is gone. Their folders are made
     /// ready off the UI thread and they start one a tick, so no frame freezes.
     pub(super) fn co_resume(&mut self, job: &str, cx: &mut Context<Self>) {
-        let Some(engine) = &self.company.engine else { return };
+        let Some(engine) = self.co_active_engine() else { return };
         let people = engine.view().jobs.into_iter().find(|j| j.id == job).map(|j| j.people).unwrap_or_default();
         for p in people {
             let r = self.co_engine(cx, |e, host| e.wake_person(host, &p));
@@ -698,7 +970,7 @@ impl Inbox {
     pub(super) fn co_finish(&mut self, job: &str, cx: &mut Context<Self>) {
         let r = self.co_act(cx, |d| d.finish(job), |e, host| e.finish_job(host, job));
         if self.co_result(r, cx)
-            && let Some(e) = &self.company.engine
+            && let Some(e) = self.co_active_engine()
         {
             let jobs = e.view().jobs;
             // Someone still on another Job keeps their folder and their seat.
@@ -716,15 +988,20 @@ impl Inbox {
     pub(super) fn co_dismiss(&mut self, key: &str, cx: &mut Context<Self>) {
         if let Some(d) = &mut self.company.demo {
             d.dismiss(key);
-        } else if let Some(e) = &mut self.company.engine {
+        } else if let Some(e) = self.co_active_engine_mut() {
             e.dismiss(key);
         }
         cx.notify();
     }
 
-    /// The seat a person sits at, by the person its spec names.
+    /// The seat a person sits at inside the ACTIVE project's isolated team.
     pub(super) fn co_seat(&self, person: &str) -> Option<usize> {
-        self.fleet.seats.iter().position(|s| s.spec.person.as_deref() == Some(person))
+        let root = self.co_active_root()?;
+        let root_str = root.to_string_lossy();
+        self.fleet.seats.iter().position(|s| {
+            s.spec.person.as_deref() == Some(person)
+                && s.spec.company_root.as_deref().is_some_and(|r| crate::presets::same_folder(r, &root_str))
+        })
     }
 
     /// Clicking a person or Need card opens their clean Room inside the Team Workspace
@@ -738,6 +1015,7 @@ impl Inbox {
         self.company.open = true;
         self.company.page_tab = TeamTab::Workspace;
         self.company.solo_mode = false;
+        self.company.composer_mode = ComposerMode::Chat;
         self.company.inspect_console = false;
         self.company.center = if id == FOUNDER_ID { CenterView::Ceo } else { CenterView::Agent(id.clone()) };
         if changes

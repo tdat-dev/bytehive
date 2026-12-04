@@ -96,3 +96,24 @@ test("reports mission stage transitions and teammate posts while skipping own po
     "team [J-0001] Ana (handoff): Spec ready for Dev",
   ]);
 });
+
+test("reports newly pinned room key points and direct mentions while ignoring unmentioned chatter", () => {
+  const before = snapshotOf(board({}), memory(), [], [
+    { id: "proj-app", keyPoints: [], messages: [{ seq: 1, fromName: "Ana", mentions: [], text: "init" }] },
+  ]);
+  const after = snapshotOf(board({}), memory(), [], [
+    {
+      id: "proj-app",
+      keyPoints: [{ id: "D1", kind: "decision", author: "Ana", text: "Use REST v2", resolved: false }],
+      messages: [
+        { seq: 1, fromName: "Ana", mentions: [], text: "init" },
+        { seq: 2, fromName: "Ana", mentions: [], text: "unmentioned chatter" },
+        { seq: 3, fromName: "Ana", mentions: ["bob"], text: "@Bob verify API" },
+      ],
+    },
+  ]);
+  assert.deepEqual(newsLines(before, after, "Bob"), [
+    "room pin [proj-app:D1] (decision) Ana: Use REST v2",
+    "room [#proj-app] Ana mentioned you: @Bob verify API",
+  ]);
+});

@@ -15,8 +15,8 @@ static PREPARED: Mutex<Vec<(String, Launch)>> = Mutex::new(Vec::new());
 
 /// Make a seat's launch ready: the company read, the person's files written, the
 /// args worked out. Blocking: run it off the UI thread before the seat starts.
-pub fn prepare(seat: &str, person: &str) {
-    let launch = launch_for(person, None, "");
+pub fn prepare(seat: &str, person: &str, root: &Path) {
+    let launch = launch_for(root, person, None, "");
     let mut ready = PREPARED.lock().unwrap_or_else(|p| p.into_inner());
     ready.retain(|(id, _)| id != seat);
     ready.push((seat.to_string(), launch));
@@ -29,11 +29,10 @@ fn take_prepared(seat: &str) -> Option<Launch> {
     Some(ready.remove(at).1)
 }
 
-fn launch_for(person: &str, program: Option<&str>, run_dir: &str) -> Launch {
-    let root = store::root().ok_or("there is no home folder to find the company in")?;
+fn launch_for(root: &Path, person: &str, program: Option<&str>, run_dir: &str) -> Launch {
     let home = std::env::var("USERPROFILE").map_err(|e| e.to_string())?;
     let server = server::mcp_server().ok_or("the app's MCP server (mcp-server\\bytehive-mcp.mjs) is missing. Reinstall ByteHive.")?;
-    seat_launch(&root, &home, person, &server, program, run_dir)
+    seat_launch(root, &home, person, &server, program, run_dir)
 }
 
 /// A seat's launch when it is one of the company's people: their files written
@@ -44,8 +43,14 @@ pub fn for_seat(spec: &crate::fleet::Spec) -> Result<(Vec<String>, Vec<(String, 
     if let Some(ready) = take_prepared(&spec.id) {
         return ready;
     }
+    let root = spec
+        .company_root
+        .as_deref()
+        .map(std::path::PathBuf::from)
+        .or_else(store::root)
+        .ok_or("there is no home folder to find the company in")?;
     let program = spec.cli.split_whitespace().next();
-    launch_for(person, program, spec.run_dir())
+    launch_for(&root, person, program, spec.run_dir())
 }
 
 fn seat_launch(root: &Path, home: &str, person_id: &str, mcp_server: &Path, program: Option<&str>, run_dir: &str) -> Result<(Vec<String>, Vec<(String, String)>), String> {

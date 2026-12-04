@@ -52,6 +52,10 @@ pub struct Spec {
     /// starts with their prompt, tools and identity instead of the laws.
     #[serde(default)]
     pub person: Option<String>,
+    /// Isolated per-project company root this seat belongs to so multiple
+    /// projects' teams never collide on person ids or files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub company_root: Option<String>,
 }
 
 impl Spec {
@@ -220,6 +224,7 @@ impl Fleet {
             merged_into: None,
             role: None,
             person: None,
+            company_root: None,
         };
         self.seats.push(Seat { spec, terminal: None, branch: None, pid: None, preparing: true, changes: ChangeCount::default() });
         self.save();

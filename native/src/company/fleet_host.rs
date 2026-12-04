@@ -26,9 +26,11 @@ pub struct Outbound {
 }
 
 pub struct FleetHost<'a> {
+    /// Isolated company root this engine owns (so two projects' CEOs/staff never collide).
+    pub company_root: std::path::PathBuf,
     pub fleet: &'a mut Fleet,
     pub cx: &'a mut App,
-    /// Every open project, in the order they are listed, and the one on screen.
+    /// Only this project's floor (1 project = 1 isolated team).
     pub projects: Vec<Project>,
     pub active: Option<Project>,
     /// Fresh tokens by person id, read off the UI thread (fresh_tokens). A
@@ -123,15 +125,26 @@ pub fn write_board_file(dir: &str, board: &Board, seen: BoardStamp) -> Result<()
 impl FleetHost<'_> {
     /// Make a seat's folder ready off the UI thread; it starts on a later tick.
     fn prepare(&mut self, p: Prepare) {
-        drive::make_ready(p);
+        drive::make_ready(&self.company_root, p);
+    }
+
+    fn owns_seat(&self, s: &Seat, person: &str) -> bool {
+        if s.spec.person.as_deref() != Some(person) {
+            return false;
+        }
+        let mine = self.company_root.to_string_lossy();
+        match s.spec.company_root.as_deref() {
+            Some(r) => crate::presets::same_folder(r, &mine),
+            None => false,
+        }
     }
 
     fn seat_of(&self, person: &str) -> Option<&Seat> {
-        self.fleet.seats.iter().rev().find(|s| s.spec.person.as_deref() == Some(person))
+        self.fleet.seats.iter().rev().find(|s| self.owns_seat(s, person))
     }
 
     fn index_of(&self, person: &str) -> Option<usize> {
-        self.fleet.seats.iter().rposition(|s| s.spec.person.as_deref() == Some(person))
+        self.fleet.seats.iter().rposition(|s| self.owns_seat(s, person))
     }
 }
 
@@ -192,13 +205,14 @@ impl Host for FleetHost<'_> {
         Vec::new()
     }
 
-    fn spawn_person(&mut self, _root: &Path, person: &Person, role: &RoleDef, dir: &str, restore: &Restore) -> Result<(), String> {
+    fn spawn_person(&mut self, root: &Path, person: &Person, role: &RoleDef, dir: &str, restore: &Restore) -> Result<(), String> {
         let preset = crate::presets::preset(&person.cli).ok_or_else(|| format!("unknown CLI {}", person.cli))?;
         let args = preset.skip_args.iter().map(|a| a.to_string()).collect();
         let index = self.fleet.reserve(preset.program, args, dir, Some(role.title.clone()), None);
         let spec = &mut self.fleet.seats[index].spec;
         spec.name = person.name.clone();
         spec.person = Some(person.id.clone());
+        spec.company_root = Some(root.to_string_lossy().into_owned());
         spec.session_id = restore.session.clone();
         spec.worktree = restore.worktree.clone();
         spec.branch = restore.branch.clone();
@@ -207,7 +221,7 @@ impl Host for FleetHost<'_> {
         self.fleet.save();
         // Hired staff work in a worktree of their own; the Founder in the project.
         let worktree = person.rank != Rank::Founder && restore.worktree.is_none();
-        self.prepare(Prepare { seat, person: person.id.clone(), name: person.name.clone(), dir: run_dir, claude: person.cli.eq_ignore_ascii_case("claude"), worktree });
+        self.prepare(Prepare { company_root: root.to_path_buf(), seat, person: person.id.clone(), name: person.name.clone(), dir: run_dir, claude: person.cli.eq_ignore_ascii_case("claude"), worktree });
         Ok(())
     }
 
@@ -223,6 +237,7 @@ impl Host for FleetHost<'_> {
             seat.spec.merged_into = None;
         }
         let p = Prepare {
+            company_root: self.company_root.clone(),
             seat: seat.spec.id.clone(),
             person: person.to_string(),
             name: seat.spec.name.clone(),
@@ -256,11 +271,11 @@ impl Host for FleetHost<'_> {
 
 
     fn begin(&mut self, op: Op) {
-        drive::begin(op);
+        drive::begin(&self.company_root, op);
     }
 
     fn done(&mut self) -> Vec<Done> {
-        drive::take(self.fleet, self.cx)
+        drive::take(&self.company_root, self.fleet, self.cx)
     }
 
     fn log(&mut self, line: &str) {

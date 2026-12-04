@@ -110,6 +110,42 @@ fn clean_path(p: &str) -> String {
     format!("{unc}{}", out.join("\\"))
 }
 
+/// Stable normalized folder key for per-project Team Workspace isolation.
+pub fn project_key(dir: &str) -> String {
+    clean_path(dir).to_lowercase()
+}
+
+/// Deterministic isolated Company root for a single project folder:
+/// `<base_root>/projects/<slug>-<8-hex-fnv1a>/`
+/// Each project owns its own `company.json`, `jobs/`, `missions/`, `roles/`,
+/// `team-brain.md`, `people/`, and `requests.jsonl` so multiple folders never mix.
+pub fn project_root(base: &Path, dir: &str) -> PathBuf {
+    let key = project_key(dir);
+    let name = crate::fleet::project_of(dir);
+    let mut slug = String::new();
+    let mut last_dash = false;
+    for ch in name.chars() {
+        if ch.is_ascii_alphanumeric() {
+            slug.push(ch.to_ascii_lowercase());
+            last_dash = false;
+        } else if !last_dash && !slug.is_empty() {
+            slug.push('-');
+            last_dash = true;
+        }
+        if slug.len() >= 24 {
+            break;
+        }
+    }
+    let slug = slug.trim_matches('-');
+    let slug = if slug.is_empty() { "project" } else { slug };
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for b in key.as_bytes() {
+        hash ^= *b as u64;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    base.join("projects").join(format!("{slug}-{:08x}", (hash as u32) ^ ((hash >> 32) as u32)))
+}
+
 /// The company folder for this build: `BYTEHIVE_COMPANY_ROOT` in a dev build when
 /// it names a sandbox, else `%USERPROFILE%\.bytehive\company` (`company-dev` in a
 /// dev build). A test build counts as a dev build, `cargo test --release` included.

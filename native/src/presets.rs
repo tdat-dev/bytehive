@@ -157,6 +157,9 @@ pub struct Prefs {
     pub remote_lan: bool,
     #[serde(default = "dash_port")]
     pub remote_port: u16,
+    /// Last opened Team Workspace room per project key ("hq", "proj:<id>", "mission:<id>", "dm:<id>").
+    #[serde(default)]
+    pub last_room: std::collections::HashMap<String, String>,
 }
 
 fn dash_port() -> u16 {

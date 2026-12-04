@@ -349,4 +349,20 @@ pub enum CompanyRequest {
         pass: bool,
         notes: String,
     },
+    RoomPost {
+        ts: u64,
+        from: String,
+        room: String,
+        text: String,
+        #[serde(default)]
+        notify: Vec<String>,
+        #[serde(default, alias = "pinKind")]
+        pin_kind: Option<String>,
+        #[serde(default, alias = "pinText")]
+        pin_text: Option<String>,
+        #[serde(default, alias = "resolvePin")]
+        resolve_pin: Option<String>,
+        #[serde(default)]
+        artifact: Option<String>,
+    },
 }

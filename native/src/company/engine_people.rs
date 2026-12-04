@@ -238,6 +238,10 @@ impl Engine {
                 return;
             }
         };
+        if matches!(req, CompanyRequest::RoomPost { .. }) {
+            self.apply_room_post(host, &req);
+            return;
+        }
         if matches!(
             req,
             CompanyRequest::TeamPost { .. } | CompanyRequest::StageSubmit { .. } | CompanyRequest::StageVerdict { .. }
@@ -253,7 +257,8 @@ impl Engine {
             | CompanyRequest::JobDone { ts, from, .. }
             | CompanyRequest::TeamPost { ts, from, .. }
             | CompanyRequest::StageSubmit { ts, from, .. }
-            | CompanyRequest::StageVerdict { ts, from, .. } => (*ts, from.clone()),
+            | CompanyRequest::StageVerdict { ts, from, .. }
+            | CompanyRequest::RoomPost { ts, from, .. } => (*ts, from.clone()),
         };
         let now = host.now_ms();
         for e in &r.effects {
@@ -266,6 +271,51 @@ impl Engine {
             let jobs: Vec<_> = r.state.jobs.iter().filter(|j| !s.jobs.contains(j)).cloned().collect();
             self.state = Some(r.state);
             self.try_persist(host, &jobs);
+        }
+        // Mirror CEO job_finish summaries and peer fleet_send messages into chat rooms so
+        // the center chat always reflects live answers without extra agent wakes.
+        if let Some(company) = self.state.as_ref().map(|st| st.company.clone())
+            && let Some(sender) = person_by_id(&company, &from).cloned()
+        {
+            match &req {
+                CompanyRequest::JobDone { job, summary, .. } => {
+                    let mroom = Self::room_for_mission(job);
+                    self.mirror_to_room(&mroom, None, ts, &sender.id, &sender.name, &sender.role, "ceo", summary, None, None);
+                    self.mirror_to_room(
+                        super::super::chat::HQ_ROOM,
+                        None,
+                        ts,
+                        &sender.id,
+                        &sender.name,
+                        &sender.role,
+                        "ceo",
+                        &format!("[{job}] {summary}"),
+                        None,
+                        None,
+                    );
+                }
+                CompanyRequest::Message { to, message, .. } => {
+                    let target_tag = to.as_deref().map(|t| format!("@{t} ")).unwrap_or_default();
+                    let room_id = sender
+                        .floor
+                        .as_deref()
+                        .map(Self::room_for_floor)
+                        .unwrap_or_else(|| super::super::chat::HQ_ROOM.to_string());
+                    self.mirror_to_room(
+                        &room_id,
+                        sender.floor.as_deref(),
+                        ts,
+                        &sender.id,
+                        &sender.name,
+                        &sender.role,
+                        if sender.rank == Rank::Founder { "ceo" } else { "specialist" },
+                        &format!("{target_tag}{message}"),
+                        None,
+                        None,
+                    );
+                }
+                _ => {}
+            }
         }
         self.run(host, r.effects);
     }
@@ -327,17 +377,22 @@ impl Engine {
         let mut effects: Vec<Effect> = Vec::new();
         match req {
             CompanyRequest::TeamPost { ts, from, job, stage, text, artifact } => {
-                let Some(sender) = person_by_id(&company, from) else { return };
+                let Some(sender) = person_by_id(&company, from).cloned() else { return };
                 let Some(m) = self.missions.get_mut(job) else { return };
-                apply_post(m, sender, stage.clone(), text.clone(), artifact.clone(), *ts);
+                apply_post(m, &sender, stage.clone(), text.clone(), artifact.clone(), *ts);
                 persist_everywhere(&self.root, &company, m);
+                let mroom = Self::room_for_mission(job);
+                self.mirror_to_room(&mroom, sender.floor.as_deref(), *ts, &sender.id, &sender.name, &sender.role, if sender.rank == Rank::Founder { "ceo" } else { "specialist" }, text, artifact.clone(), None);
                 self.changed();
             }
             CompanyRequest::StageSubmit { ts, from, job, stage, handoff, artifact } => {
-                let Some(sender) = person_by_id(&company, from) else { return };
+                let Some(sender) = person_by_id(&company, from).cloned() else { return };
                 let Some(m) = self.missions.get_mut(job) else { return };
-                let outcome = apply_submit(m, sender, stage, handoff.clone(), artifact.clone(), *ts);
+                let outcome = apply_submit(m, &sender, stage, handoff.clone(), artifact.clone(), *ts);
                 persist_everywhere(&self.root, &company, m);
+                let mroom = Self::room_for_mission(job);
+                let pin = artifact.as_ref().map(|a| (super::super::chat::KeyPointKind::Artifact, format!("Stage #{stage}: {a}")));
+                self.mirror_to_room(&mroom, sender.floor.as_deref(), *ts, &sender.id, &sender.name, &sender.role, "handoff", &format!("[#{stage}] {handoff}"), artifact.clone(), pin);
                 self.changed();
                 match outcome {
                     SubmitOutcome::UnknownStage => {
@@ -367,10 +422,13 @@ impl Engine {
                 }
             }
             CompanyRequest::StageVerdict { ts, from, job, stage, pass, notes } => {
-                let Some(sender) = person_by_id(&company, from) else { return };
+                let Some(sender) = person_by_id(&company, from).cloned() else { return };
                 let Some(m) = self.missions.get_mut(job) else { return };
-                let outcome = apply_verdict(m, sender, stage, *pass, notes.clone(), max_returns, *ts);
+                let outcome = apply_verdict(m, &sender, stage, *pass, notes.clone(), max_returns, *ts);
                 persist_everywhere(&self.root, &company, m);
+                let mroom = Self::room_for_mission(job);
+                let label = if *pass { "PASS" } else { "CHANGES REQUESTED" };
+                self.mirror_to_room(&mroom, sender.floor.as_deref(), *ts, &sender.id, &sender.name, &sender.role, "verdict", &format!("[#{stage} {label}] {notes}"), None, None);
                 self.changed();
                 match outcome {
                     VerdictOutcome::UnknownStage => {

@@ -13,6 +13,7 @@ const JOB_BOX_SHARE: f32 = 0.38;
 
 impl Inbox {
     pub(in crate::inbox) fn company_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        self.co_ensure_projects();
         if self.company.ask.is_none() {
             let ask = cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 8).submit_on_enter(true));
             let sub = cx.subscribe_in(&ask, window, |this, _, event: &InputEvent, window, cx| match event {
@@ -37,13 +38,11 @@ impl Inbox {
             cx.on_next_frame(window, |_, _, cx| cx.notify());
         }
 
-        let (missions, roles) = self
-            .company
-            .engine
-            .as_ref()
+        let (missions, roles, rooms) = self
+            .co_active_engine()
             .map(|e| {
                 let v = e.view();
-                (v.missions, v.roles)
+                (v.missions, v.roles, v.rooms)
             })
             .unwrap_or_default();
 
@@ -66,14 +65,36 @@ impl Inbox {
             _ => None,
         };
 
-        let main_row: AnyElement = match tab {
+        let has_project = self.co_active_dir().is_some();
+        let tab_body: AnyElement = if !has_project && self.company.demo.is_none() {
+            div()
+                .flex_1()
+                .min_w_0()
+                .min_h_0()
+                .mb(px(DOCK_H))
+                .mx(px(16.0))
+                .p(px(S6))
+                .rounded(px(R_PANEL))
+                .bg(c(PANEL))
+                .shadow(vec![ring(line())])
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap(px(S3))
+                .child(text(PAGE, INK).child("One Project, One Dedicated Team"))
+                .child(text(LEAD, INK_2).child("Each project folder gets its own isolated CEO, specialist squad, Team Brain, channels, and missions."))
+                .child(button("co-empty-open-proj", "+ Open Project Folder", Btn::Primary, false, false).on_click(cx.listener(|this, _, window, cx| this.co_pick_project(window, cx))))
+                .into_any_element()
+        } else {
+            match tab {
             TeamTab::Studio => self.co_studio(roles, window, cx),
             TeamTab::Brain => self.co_brain(window, cx),
             TeamTab::Workspace => {
                 let panel = || div().flex().flex_col().min_h_0().mb(px(DOCK_H)).rounded(px(R_PANEL)).bg(c(PANEL)).shadow(vec![ring(line())]).overflow_hidden();
                 let left_and_center: AnyElement = match &snap.model {
-                    Some(m) => self.co_workspace(m, &missions, &roles, compact, cx),
-                    None => panel().flex_1().min_w_0().ml(px(16.0)).child(text(BODY, INK_2).p(px(S4)).child(snap.note.clone().unwrap_or_else(|| words::STARTING.into()))).into_any_element(),
+                    Some(m) => self.co_workspace(m, &missions, &roles, &rooms, compact, cx),
+                    None => panel().flex_1().min_w_0().ml(px(12.0)).child(text(BODY, INK_2).p(px(S4)).child(snap.note.clone().unwrap_or_else(|| words::STARTING.into()))).into_any_element(),
                 };
                 let inspecting = !matches!(self.company.right_panel, RightPanel::Decisions);
                 let right_tabs = div()
@@ -140,7 +161,7 @@ impl Inbox {
                 };
                 let job_box = self.co_job_box(snap.model.as_ref(), compact, cx);
                 let panel = || div().flex().flex_col().min_h_0().mb(px(DOCK_H)).rounded(px(R_PANEL)).bg(c(PANEL)).shadow(vec![ring(line())]).overflow_hidden();
-                let mut stage = panel().relative().flex_1().min_w_0().ml(px(16.0)).child(div().flex_1().min_h_0().child(floors));
+                let mut stage = panel().relative().flex_1().min_w_0().ml(px(12.0)).child(div().flex_1().min_h_0().child(floors));
                 let mut side = panel().flex_none().w(px(rail_w)).mx(px(16.0));
                 let rail = self.co_rail(&snap, compact, cx).p(px(S4)).flex_1().min_h_0();
                 if compact {
@@ -166,7 +187,16 @@ impl Inbox {
                 }
                 div().flex().flex_1().min_h_0().child(stage).child(side).into_any_element()
             }
+            }
         };
+        let main_row = div()
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .child(self.co_project_rail(cx))
+            .child(tab_body)
+            .into_any_element();
 
         div()
             .relative()
@@ -281,11 +311,18 @@ impl Inbox {
                             )
                             .child(div().flex_none().px(px(10.0)).text_color(c(INK_3)).child("\u{203a}"))
                             .child(div().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).text_color(c(INK)).child(name)),
-                        None => div()
-                            .flex()
-                            .min_w_0()
-                            .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).text_color(c(INK)).child("ByteHive Team. "))
-                            .child(div().min_w_0().truncate().child(rest)),
+                        None => {
+                            let brand = self
+                                .co_active_dir()
+                                .as_deref()
+                                .map(|d| format!("{} Team. ", crate::fleet::project_of(d)))
+                                .unwrap_or_else(|| "ByteHive Teams. ".into());
+                            div()
+                                .flex()
+                                .min_w_0()
+                                .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).text_color(c(INK)).child(brand))
+                                .child(div().min_w_0().truncate().child(rest))
+                        }
                     }),
             )
             .child(

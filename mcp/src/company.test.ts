@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { claimsCards, companyRoot, floorDir, planAsFounder, queueRequest, readCompany, readRoles, sendAsMember, statusFor } from "./company.js";
+import { claimsCards, companyRoot, floorDir, planAsFounder, queueRequest, readCompany, readRoles, readRoomDelta, sendAsMember, statusFor } from "./company.js";
 
 describe("companyRoot", () => {
   afterEach(() => { delete process.env.BYTEHIVE_COMPANY_ROOT; });
@@ -117,6 +117,50 @@ describe("company MCP", () => {
   });
   it("shows the Founder the floors and people", () => {
     expect(statusFor(root, "founder")).toMatchObject({ floors: [{ id: "a" }], people: expect.any(Array) });
+  });
+  it("reads group chat rooms in lossless digest mode on cold start and delta-only on follow-up", () => {
+    const dir = path.join(root, "rooms");
+    fs.mkdirSync(dir, { recursive: true });
+    const msgs = Array.from({ length: 12 }, (_, i) => ({
+      seq: i + 1,
+      ts: 100 + i,
+      fromId: "founder",
+      fromName: "CEO",
+      role: "founder",
+      kind: "ceo",
+      text: `msg ${i + 1}`,
+    }));
+    fs.writeFileSync(
+      path.join(dir, "proj-a.json"),
+      JSON.stringify({
+        id: "proj-a",
+        title: "#a",
+        floorId: "a",
+        nextSeq: 13,
+        messages: msgs,
+        keyPoints: [
+          { id: "D1", kind: "decision", text: "Use Postgres 16", author: "CEO", seq: 1, resolved: false },
+          { id: "Q1", kind: "question", text: "Old resolved question", author: "Linh", seq: 2, resolved: true },
+        ],
+        cursors: {},
+      }),
+    );
+
+    const first = readRoomDelta(root, "d1", "proj-a", "delta") as {
+      mode: string;
+      compactedMessages: number;
+      keyPoints: Array<{ id: string }>;
+      messages: Array<{ seq: number }>;
+    };
+    expect(first.mode).toBe("digest");
+    expect(first.compactedMessages).toBe(6);
+    expect(first.keyPoints.map((k) => k.id)).toEqual(["D1"]);
+    expect(first.messages.map((m) => m.seq)).toEqual([7, 8, 9, 10, 11, 12]);
+
+    // Second read with no new messages returns empty delta (0 redundant context).
+    const second = readRoomDelta(root, "d1", "proj-a", "delta") as { mode: string; messages: unknown[] };
+    expect(second.mode).toBe("delta");
+    expect(second.messages).toEqual([]);
   });
   it("lists the open jobs for the Founder, so a job can't be forgotten", () => {
     const dir = path.join(root, "jobs");

@@ -1,13 +1,16 @@
-//! The one place the page meets the engine (office/source.ts): it starts and
-//! ticks the engine over the fleet, runs the owner's actions, carries out what
-//! the host hands back (messages for the typer, worktrees made off the UI
-//! thread), and turns the engine's view plus every seat into this frame's office.
+//! Multi-project Team Engine host (1 project folder = 1 isolated Company Engine).
+//! Each project gets its own storage root (`<base>/projects/<slug>-<hash>/`),
+//! its own CEO, its own specialists, its own Team Brain, its own Chat rooms,
+//! and its own Missions. Every opened project ticks concurrently in the background
+//! without ever mixing folders or teams.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 
 use crate::company::engine::Engine;
 use crate::company::fleet_host::{FleetHost, Outbound, fresh_tokens};
 use crate::company::host::{Host, Project};
+use crate::company::store;
 
 use super::model::{Pane, office_model, with_air};
 use super::*;
@@ -22,26 +25,71 @@ const PRINTING_MS: u64 = 2500;
 const FAILURE_MS: u64 = 6_000;
 
 impl Inbox {
-    /// Every open project, the current one first, and the current one.
-    fn co_projects(&self) -> (Vec<Project>, Option<Project>) {
-        let project = |dir: &str| Project { name: crate::fleet::project_of(dir), dir: Some(dir.to_string()) };
-        let active = self.prefs.project.as_deref().map(project);
-        let mut dirs: Vec<&str> = self.prefs.project.iter().map(String::as_str).collect();
-        for s in &self.fleet.seats {
-            if !dirs.iter().any(|d| crate::presets::same_folder(d, &s.spec.cwd)) {
-                dirs.push(&s.spec.cwd);
-            }
-        }
-        (dirs.into_iter().map(project).collect(), active)
+    /// Only this single project folder, so this Engine's `sync_floors` never mixes
+    /// other projects into this team's `company.json`.
+    pub(super) fn co_projects_for(dir: &str) -> (Vec<Project>, Option<Project>) {
+        let p = Project { name: crate::fleet::project_of(dir), dir: Some(dir.to_string()) };
+        (vec![p.clone()], Some(p))
     }
 
-    /// Run `f` on the engine with the fleet as its host, then carry out what it
-    /// handed back. None while there is no engine.
-    pub(in crate::inbox) fn co_engine<R>(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut Engine, &mut dyn Host) -> R) -> Option<R> {
-        let (projects, active) = self.co_projects();
+    pub(super) fn co_root_for(&self, dir: &str) -> Option<PathBuf> {
+        Some(store::project_root(&store::root()?, dir))
+    }
+
+    pub(super) fn co_active_dir(&self) -> Option<String> {
+        self.company.active_project.clone()
+    }
+
+    pub(super) fn co_active_key(&self) -> Option<String> {
+        self.co_active_dir().map(|d| store::project_key(&d))
+    }
+
+    pub(super) fn co_active_root(&self) -> Option<PathBuf> {
+        self.co_active_dir().and_then(|d| self.co_root_for(&d))
+    }
+
+    pub(super) fn co_active_engine(&self) -> Option<&Engine> {
+        let key = self.co_active_key()?;
+        self.company.engines.get(&key)
+    }
+
+    pub(super) fn co_active_engine_mut(&mut self) -> Option<&mut Engine> {
+        let key = self.co_active_key()?;
+        self.company.engines.get_mut(&key)
+    }
+
+    /// Starts the isolated Engine for `dir` if it has not been started yet.
+    pub(super) fn co_ensure_engine_for(&mut self, dir: &str, cx: &mut Context<Self>) {
+        let key = store::project_key(dir);
+        if self.company.engines.contains_key(&key) {
+            return;
+        }
+        let Some(root) = self.co_root_for(dir) else { return };
+        let (projects, active) = Self::co_projects_for(dir);
+        let empty_fresh = HashMap::new();
         let Inbox { company, fleet, .. } = self;
-        let engine = company.engine.as_mut()?;
-        let mut host = FleetHost { fleet, cx, projects, active, fresh: &company.fresh, out: Outbound::default() };
+        let fresh = company.fresh.get(&key).unwrap_or(&empty_fresh);
+        let mut host = FleetHost { company_root: root.clone(), fleet, cx, projects, active, fresh, out: Outbound::default() };
+        let engine = Engine::start(&root, &mut host);
+        let out = std::mem::take(&mut host.out);
+        company.boot = true;
+        company.engine_dirs.insert(key.clone(), dir.to_string());
+        company.engines.insert(key, engine);
+        self.co_carry_out(out, cx);
+    }
+
+    /// Run `f` on the active project's isolated Engine with a FleetHost scoped strictly to that project.
+    pub(in crate::inbox) fn co_engine<R>(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut Engine, &mut dyn Host) -> R) -> Option<R> {
+        let dir = self.co_active_dir()?;
+        self.co_ensure_engine_for(&dir, cx);
+        let key = store::project_key(&dir);
+        let root = self.co_root_for(&dir)?;
+        let (projects, active) = Self::co_projects_for(&dir);
+        let empty_fresh = HashMap::new();
+        let Inbox { company, fleet, .. } = self;
+        let engine = company.engines.get_mut(&key)?;
+        let fresh = company.fresh.get(&key).unwrap_or(&empty_fresh);
+        let mut host = FleetHost { company_root: root, fleet, cx, projects, active, fresh, out: Outbound::default() };
         let r = f(engine, &mut host);
         let out = std::mem::take(&mut host.out);
         self.co_carry_out(out, cx);
@@ -56,7 +104,8 @@ impl Inbox {
         }
     }
 
-    /// From the Inbox's timer: start the engine the first time, then beat every 1.5 s.
+    /// From the Inbox's timer: ensure the active project's engine is running, then beat every
+    /// opened project's isolated engine every 1.5 s so background teams keep shipping cleanly.
     pub(in crate::inbox) fn company_tick(&mut self, cx: &mut Context<Self>) {
         let now = now_ms();
         if super::demo::wanted() {
@@ -67,6 +116,7 @@ impl Inbox {
             }
             return;
         }
+        self.co_ensure_projects();
         self.co_read_fresh(now, cx);
         if !self.company.open {
             crate::office3d::view::release_if_away();
@@ -78,43 +128,180 @@ impl Inbox {
             co.box_failure = None;
             cx.notify();
         }
-        if now.saturating_sub(self.company.ticked) < BEAT_MS {
+        // Fast-boot the active project's isolated Engine immediately on launch so saved chats appear without waiting 1.5s.
+        if let Some(dir) = self.co_active_dir() {
+            let active_key = store::project_key(&dir);
+            if !self.company.engines.contains_key(&active_key) {
+                self.co_ensure_engine_for(&dir, cx);
+                cx.notify();
+            }
+        }
+        let active_loading = self
+            .co_active_engine()
+            .is_some_and(|e| e.view().company.is_none() && !e.view().locked_by_other && e.view().error.is_none());
+
+        // Auto-capture completed agent terminal replies into persisted room logs on every beat.
+        self.co_capture_finished_replies(cx);
+
+        // Keep typing indicator dots visibly animated whenever any teammate in the active project is working.
+        let any_working = self
+            .co_active_dir()
+            .is_some_and(|d| self.co_project_working_count(&d, cx) > 0);
+        if self.company.open && any_working {
+            cx.notify();
+        }
+
+        if !active_loading && now.saturating_sub(self.company.ticked) < BEAT_MS {
             return;
         }
         self.company.ticked = now;
-        if self.company.engine.is_none() {
-            let Some(root) = crate::company::store::root() else { return };
-            let (projects, active) = self.co_projects();
+        let active_key = self.co_active_key();
+        let before = active_key.as_deref().and_then(|k| self.company.engines.get(k)).map(|e| e.changes);
+        let keys: Vec<(String, String)> = self
+            .company
+            .engines
+            .keys()
+            .filter_map(|k| self.company.engine_dirs.get(k).map(|d| (k.clone(), d.clone())))
+            .collect();
+        let Some(base) = store::root() else { return };
+        let mut all_out = Vec::new();
+        for (key, dir) in keys {
+            let root = store::project_root(&base, &dir);
+            let (projects, active) = Self::co_projects_for(&dir);
+            let empty_fresh = HashMap::new();
             let Inbox { company, fleet, .. } = self;
-            let mut host = FleetHost { fleet, cx, projects, active, fresh: &company.fresh, out: Outbound::default() };
-            let engine = Engine::start(&root, &mut host);
-            let out = std::mem::take(&mut host.out);
-            company.boot = true;
-            company.engine = Some(engine);
-            self.co_carry_out(out, cx);
-            cx.notify();
-            return;
+            let Some(engine) = company.engines.get_mut(&key) else { continue };
+            let fresh = company.fresh.get(&key).unwrap_or(&empty_fresh);
+            let mut host = FleetHost { company_root: root, fleet, cx, projects, active, fresh, out: Outbound::default() };
+            engine.tick(&mut host);
+            all_out.extend(host.out.typed);
         }
-        let before = self.company.engine.as_ref().map(|e| e.changes);
-        self.co_engine(cx, |e, host| e.tick(host));
-        if self.company.open && self.company.engine.as_ref().map(|e| e.changes) != before {
+        if !all_out.is_empty() {
+            self.co_carry_out(Outbound { typed: all_out, isolate: Vec::new() }, cx);
+        }
+        let after = active_key.as_deref().and_then(|k| self.company.engines.get(k)).map(|e| e.changes);
+        if self.company.open && after != before {
             cx.notify();
         }
     }
 
-    /// What each person has used so far, read off the UI thread every 30 s.
+    /// Detects whenever a teammate (or Quick Solo agent) finishes a working turn and persists
+    /// their cleaned terminal reply into the corresponding chat room (`rooms/<room_id>.json`),
+    /// so conversations always survive app restarts even if the CLI did not call `room_post`.
+    fn co_capture_finished_replies(&mut self, cx: &mut Context<Self>) {
+        use super::workspace::{ai_label, clean_agent_output};
+        use crate::company::chat::{HQ_ROOM, dm_room_id};
+        use crate::company::types::FOUNDER_ID;
+
+        let Some(base) = store::root() else { return };
+        let mut captures: Vec<(String, String, Option<String>, String, String, String)> = Vec::new();
+        let mut finished_keys: Vec<String> = Vec::new();
+        let mut started_keys: Vec<String> = Vec::new();
+
+        for seat in &self.fleet.seats {
+            let working = seat.state(cx) == crate::inbox::State::Working;
+            if let (Some(pid), Some(seat_root)) = (&seat.spec.person, &seat.spec.company_root) {
+                let matched = self.company.engine_dirs.iter().find(|(_, dir)| {
+                    let expected = store::project_root(&base, dir);
+                    crate::presets::same_folder(seat_root, &expected.to_string_lossy())
+                });
+                let Some((pkey, dir)) = matched else { continue };
+                let track = format!("{pkey}:{pid}");
+                if working {
+                    started_keys.push(track);
+                } else if self.company.was_working.contains(&track) {
+                    finished_keys.push(track.clone());
+                    let Some(term) = &seat.terminal else { continue };
+                    let lines = clean_agent_output(&term.read(cx).screen_text(), 20);
+                    if lines.is_empty() {
+                        continue;
+                    }
+                    let reply = lines.join("\n");
+                    if self.company.last_captured.get(&track).is_some_and(|prev| prev == &reply) {
+                        continue;
+                    }
+                    let room_id = self
+                        .company
+                        .last_reply_room
+                        .get(&track)
+                        .cloned()
+                        .unwrap_or_else(|| if pid == FOUNDER_ID { HQ_ROOM.to_string() } else { dm_room_id(pid) });
+                    captures.push((pkey.clone(), dir.clone(), Some(pid.clone()), room_id, reply, track));
+                }
+            } else if seat.spec.person.is_none() {
+                let matched = self
+                    .company
+                    .engine_dirs
+                    .iter()
+                    .find(|(_, dir)| crate::presets::same_folder(&seat.spec.cwd, dir));
+                let Some((pkey, dir)) = matched else { continue };
+                let track = format!("{pkey}:solo:{}", seat.spec.id);
+                if working {
+                    started_keys.push(track);
+                } else if self.company.was_working.contains(&track) {
+                    finished_keys.push(track.clone());
+                    let Some(term) = &seat.terminal else { continue };
+                    let lines = clean_agent_output(&term.read(cx).screen_text(), 20);
+                    if lines.is_empty() {
+                        continue;
+                    }
+                    let reply = lines.join("\n");
+                    if self.company.last_captured.get(&track).is_some_and(|prev| prev == &reply) {
+                        continue;
+                    }
+                    let name = ai_label(&seat.spec.cli);
+                    captures.push((pkey.clone(), dir.clone(), None, format!("{}|{}", seat.spec.id, name), reply, track));
+                }
+            }
+        }
+
+        for k in started_keys {
+            self.company.was_working.insert(k);
+        }
+        for k in finished_keys {
+            self.company.was_working.remove(&k);
+        }
+
+        let mut changed = false;
+        for (pkey, dir, pid_opt, target, reply, track) in captures {
+            let root = store::project_root(&base, &dir);
+            let (projects, active) = Self::co_projects_for(&dir);
+            let empty_fresh = HashMap::new();
+            let Inbox { company, fleet, .. } = self;
+            let Some(engine) = company.engines.get_mut(&pkey) else { continue };
+            let fresh = company.fresh.get(&pkey).unwrap_or(&empty_fresh);
+            let mut host = FleetHost { company_root: root, fleet, cx, projects, active, fresh, out: Outbound::default() };
+            let wrote = match pid_opt {
+                Some(pid) => engine.capture_agent_reply(&mut host, &target, &pid, &reply),
+                None => {
+                    let (seat_id, name) = target.split_once('|').unwrap_or((&target, "Agent"));
+                    engine.append_solo_message(&mut host, seat_id, "agent", name, &reply)
+                }
+            };
+            if wrote {
+                company.last_captured.insert(track, reply);
+                changed = true;
+            }
+        }
+        if changed && self.company.open {
+            cx.notify();
+        }
+    }
+
+    /// What each person has used so far, read off the UI thread every 30 s, keyed per project.
     fn co_read_fresh(&mut self, now: u64, cx: &mut Context<Self>) {
-        if self.company.fresh_busy || now.saturating_sub(self.company.fresh_at) < FRESH_MS || self.company.engine.is_none() {
+        if self.company.fresh_busy || now.saturating_sub(self.company.fresh_at) < FRESH_MS || self.company.engines.is_empty() {
             return;
         }
-        let asks: Vec<(String, String, String, Option<String>, u64)> = self
+        let asks: Vec<(String, String, String, String, Option<String>, u64)> = self
             .fleet
             .seats
             .iter()
             .filter_map(|s| {
                 let id = s.spec.person.clone()?;
+                let pkey = store::project_key(&s.spec.cwd);
                 let dir = s.spec.worktree.clone().unwrap_or_else(|| s.spec.cwd.clone());
-                Some((id, s.spec.cli.clone(), dir, s.spec.session_id.clone(), s.spec.started_ms))
+                Some((pkey, id, s.spec.cli.clone(), dir, s.spec.session_id.clone(), s.spec.started_ms))
             })
             .collect();
         if asks.is_empty() {
@@ -123,13 +310,17 @@ impl Inbox {
         self.company.fresh_busy = true;
         self.company.fresh_at = now;
         let read = cx.background_spawn(async move {
-            asks.into_iter().map(|(id, cli, dir, session, since)| (id, fresh_tokens(&cli, &dir, session.as_deref(), since))).collect::<HashMap<_, _>>()
+            asks.into_iter()
+                .map(|(pkey, id, cli, dir, session, since)| (pkey, id, fresh_tokens(&cli, &dir, session.as_deref(), since)))
+                .collect::<Vec<_>>()
         });
         cx.spawn(async move |this, cx| {
             let fresh = read.await;
             let _ = this.update(cx, |this, _| {
                 this.company.fresh_busy = false;
-                this.company.fresh.extend(fresh);
+                for (pkey, id, val) in fresh {
+                    this.company.fresh.entry(pkey).or_default().insert(id, val);
+                }
             });
         })
         .detach();
@@ -154,7 +345,7 @@ impl Inbox {
             self.company.boot = false;
             return;
         }
-        let Some(engine) = &self.company.engine else { return };
+        let Some(engine) = self.co_active_engine() else { return };
         let view = engine.view();
         if view.company.is_none() && !view.locked_by_other && view.error.is_none() {
             return; // still loading
@@ -163,12 +354,20 @@ impl Inbox {
         self.company.land = view.company.is_some() && (view.jobs.iter().any(|j| still_going(&j.status)) || !view.alerts.is_empty());
     }
 
-    /// This frame's office, from the engine and every person's seat.
+    /// This frame's office for the currently selected project ONLY.
     pub(super) fn company_snapshot(&self, cx: &App) -> Snapshot {
         if let Some(d) = &self.company.demo {
             return Snapshot { model: Some(d.model()), note: None, error: None };
         }
-        let Some(engine) = &self.company.engine else {
+        let Some(dir) = self.co_active_dir() else {
+            return Snapshot { model: None, note: Some("Open a project folder to start its dedicated Team Workspace.".into()), error: None };
+        };
+        let Some(root) = self.co_root_for(&dir) else {
+            return Snapshot { model: None, note: Some(words::STARTING.into()), error: None };
+        };
+        let root_str = root.to_string_lossy();
+        let key = store::project_key(&dir);
+        let Some(engine) = self.company.engines.get(&key) else {
             return Snapshot { model: None, note: Some(words::STARTING.into()), error: None };
         };
         let panes: Vec<Pane> = self
@@ -177,24 +376,26 @@ impl Inbox {
             .iter()
             .filter_map(|s| {
                 let id = s.spec.person.clone()?;
-                // Output in the last moments: the terminal is printing (live.ts PRINTING_MS).
+                let seat_root = s.spec.company_root.as_deref()?;
+                if !crate::presets::same_folder(seat_root, &root_str) {
+                    return None;
+                }
                 let printing = s.terminal.as_ref().is_some_and(|t| now_ms().saturating_sub(t.read(cx).last_output_ms()) < PRINTING_MS);
                 Some(Pane { person_id: id, status: s.status(cx), doing: s.spec.title.clone(), nothing_to_merge: s.changes.empty == Some(true), printing })
             })
             .collect();
         let mut cache = self.company.view.borrow_mut();
-        if cache.as_ref().is_some_and(|(n, _)| *n != engine.changes) {
+        if cache.as_ref().is_some_and(|(k, n, _)| k != &key || *n != engine.changes) {
             *cache = None;
         }
-        let (_, view) = cache.get_or_insert_with(|| (engine.changes, engine.view()));
+        let (_, _, view) = cache.get_or_insert_with(|| (key.clone(), engine.changes, engine.view()));
         let Some(company) = &view.company else {
             let note = view.locked_by_other.then(|| words::LOCKED.to_string());
             return Snapshot { model: None, note: note.or_else(|| view.error.is_none().then(|| words::STARTING.into())), error: view.error.clone() };
         };
         // Someone who never gave a job keeps a quiet rail.
         let alerts = if view.jobs.is_empty() { Vec::new() } else { view.alerts.clone() };
-        let (projects, _) = self.co_projects();
-        let open: Vec<String> = projects.into_iter().filter_map(|p| p.dir).collect();
+        let open = vec![dir];
         let model = with_air(office_model(company, &view.jobs, &alerts, &panes, &view.roles, &view.job_cards, &open), &view.boards, &view.flights);
         Snapshot { model: Some(model), note: None, error: view.error.clone() }
     }

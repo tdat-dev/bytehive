@@ -15,6 +15,8 @@ use std::path::{Path, PathBuf};
 
 #[path = "engine_air.rs"]
 pub mod air;
+#[path = "engine_chat.rs"]
+mod chat_ops;
 #[path = "engine_ops.rs"]
 mod ops;
 #[path = "engine_owner.rs"]
@@ -91,6 +93,8 @@ pub struct CompanyView {
     pub flights: Vec<air::Flight>,
     /// Live Mission DAG pipelines and team feeds, keyed by job id.
     pub missions: BTreeMap<String, super::mission::MissionState>,
+    /// Persistent low-token group & direct chat rooms, keyed by room id.
+    pub rooms: BTreeMap<String, super::chat::ChatRoom>,
 }
 
 pub struct Engine {
@@ -127,6 +131,8 @@ pub struct Engine {
     ops: Vec<ops::Running>,
     /// Mission DAG pipelines keyed by job id.
     pub(crate) missions: BTreeMap<String, super::mission::MissionState>,
+    /// Persistent group & direct chat rooms keyed by room id.
+    pub(crate) rooms: BTreeMap<String, super::chat::ChatRoom>,
     /// Goes up on every change the screen should follow.
     pub changes: u64,
     /// What was handed to someone, typed at once (false) or waiting (true).
@@ -166,6 +172,7 @@ impl Engine {
             node: None,
             ops: Vec::new(),
             missions: BTreeMap::new(),
+            rooms: BTreeMap::new(),
             changes: 0,
             #[cfg(test)]
             said: Vec::new(),
@@ -269,6 +276,7 @@ impl Engine {
         self.floor_cards.clear();
         self.air.clear();
         self.missions.clear();
+        self.rooms.clear();
         self.requests.reset();
         self.changed();
     }
@@ -303,6 +311,17 @@ impl Engine {
         // Every member's MCP server runs on Node: asked once, off the UI thread.
         self.begin(host, Op::NodeCheck, "node".into(), "Checking Node.js".into());
         self.sync_floors(host);
+        let (floor_dirs, floor_ids): (Vec<String>, Vec<String>) = self
+            .state
+            .as_ref()
+            .map(|s| {
+                (
+                    s.company.floors.iter().map(|f| f.dir.clone()).collect(),
+                    s.company.floors.iter().map(|f| f.id.clone()).collect(),
+                )
+            })
+            .unwrap_or_default();
+        self.rooms = super::chat::load_rooms_with_fallback(&self.root, &floor_dirs, &floor_ids);
         if self.state.as_ref().is_some_and(|s| !s.jobs.is_empty()) {
             self.exclude_floors(host);
         }
@@ -501,8 +520,8 @@ impl Engine {
         Ok(id)
     }
 
-    /// Directly hires a specialist onto the active floor with the user's chosen AI CLI.
-    pub fn hire_specialist(&mut self, host: &mut dyn Host, role_id: &str, cli: &str) -> Result<String, String> {
+    /// Directly hires a specialist onto the chosen (or first) floor with the user's chosen AI CLI.
+    pub fn hire_specialist(&mut self, host: &mut dyn Host, role_id: &str, cli: &str, target_floor: Option<&str>) -> Result<String, String> {
         self.running()?;
         self.sync_floors(host);
         let preset = crate::presets::preset(cli).ok_or_else(|| format!("Unknown AI engine: {cli}"))?;
@@ -516,11 +535,9 @@ impl Engine {
             if role.rank == super::types::Rank::Founder {
                 return Err("The team already has a CEO.".into());
             }
-            let floor_id = s
-                .company
-                .floors
-                .first()
-                .map(|f| f.id.clone())
+            let floor_id = target_floor
+                .and_then(|tf| s.company.floors.iter().find(|f| f.id == tf).map(|f| f.id.clone()))
+                .or_else(|| s.company.floors.first().map(|f| f.id.clone()))
                 .ok_or_else(|| "Connect a project folder first before adding specialists.".to_string())?;
             let taken: Vec<String> = s.company.people.iter().map(|p| p.name.clone()).chain(seats.iter().cloned()).collect();
             let name = owner::name_for_new(&role.title, &taken);
@@ -548,8 +565,8 @@ impl Engine {
         Ok(person.id)
     }
 
-    /// Hires a preset squad of specialist roles in one step, skipping roles already on the floor.
-    pub fn hire_squad(&mut self, host: &mut dyn Host, role_ids: &[&str], cli: &str) -> Result<Vec<String>, String> {
+    /// Hires a preset squad of specialist roles onto the chosen (or first) floor, skipping roles already on that floor.
+    pub fn hire_squad(&mut self, host: &mut dyn Host, role_ids: &[&str], cli: &str, target_floor: Option<&str>) -> Result<Vec<String>, String> {
         self.running()?;
         self.sync_floors(host);
         let preset = crate::presets::preset(cli).ok_or_else(|| format!("Unknown AI engine: {cli}"))?;
@@ -557,11 +574,9 @@ impl Engine {
         let seats = host.seat_names();
         let hired = {
             let Some(s) = &mut self.state else { return Err("Company not loaded.".into()) };
-            let floor_id = s
-                .company
-                .floors
-                .first()
-                .map(|f| f.id.clone())
+            let floor_id = target_floor
+                .and_then(|tf| s.company.floors.iter().find(|f| f.id == tf).map(|f| f.id.clone()))
+                .or_else(|| s.company.floors.first().map(|f| f.id.clone()))
                 .ok_or_else(|| "Connect a project folder first before assembling a squad.".to_string())?;
             let mut added = Vec::new();
             for &role_id in role_ids {
@@ -636,6 +651,7 @@ impl Engine {
             boards: self.air.boards(),
             flights: self.air.flights(),
             missions: self.missions.clone(),
+            rooms: self.rooms.clone(),
             locked_by_other: self.elsewhere,
             error: self.load_error.clone(),
             ..CompanyView::default()

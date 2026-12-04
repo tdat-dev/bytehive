@@ -32,8 +32,8 @@ const cut = (s, n) => {
   return one.length > n ? `${one.slice(0, n)}…` : one;
 };
 
-/** What is compared from turn to turn: cards, facts, and Mission stages/feed. */
-export function snapshotOf(board, memory, missions = []) {
+/** What is compared from turn to turn: cards, facts, Mission stages/feed, and group chat rooms. */
+export function snapshotOf(board, memory, missions = [], rooms = []) {
   const cards = {};
   for (const l of board?.lists ?? []) {
     for (const c of l.cards ?? []) {
@@ -58,7 +58,23 @@ export function snapshotOf(board, memory, missions = []) {
       text: String(f.text ?? ""),
     }));
   }
-  return { cards, facts, stages, feeds };
+  const roomPins = {};
+  const roomMsgs = {};
+  for (const r of rooms ?? []) {
+    if (!r?.id) continue;
+    for (const kp of r.keyPoints ?? []) {
+      if (kp?.id && !kp.resolved) {
+        roomPins[`${r.id}:${kp.id}`] = { kind: String(kp.kind ?? ""), by: String(kp.author ?? ""), t: String(kp.text ?? "") };
+      }
+    }
+    roomMsgs[r.id] = (r.messages ?? []).map((m) => ({
+      seq: Number(m.seq ?? 0),
+      by: String(m.fromName ?? ""),
+      mentions: Array.isArray(m.mentions) ? m.mentions.map((x) => String(x).toLowerCase()) : [],
+      t: String(m.text ?? ""),
+    }));
+  }
+  return { cards, facts, stages, feeds, roomPins, roomMsgs };
 }
 
 /** The lines to tell `me` about what moved from `prev` to `now`. */
@@ -93,6 +109,23 @@ export function newsLines(prev, now, me = "") {
       out.push(`team [${jobId}] ${f.by} (${f.kind}): ${cut(f.text, 140)}`);
     }
   }
+  const prevPins = prev.roomPins ?? {};
+  for (const [key, kp] of Object.entries(now.roomPins ?? {})) {
+    if (me && kp.by === me) continue;
+    if (!prevPins[key]) out.push(`room pin [${key}] (${kp.kind}) ${kp.by}: ${cut(kp.t, 140)}`);
+  }
+  const meLow = me ? me.toLowerCase() : "";
+  const prevRoomMsgs = prev.roomMsgs ?? {};
+  for (const [roomId, msgs] of Object.entries(now.roomMsgs ?? {})) {
+    const prevLast = (prevRoomMsgs[roomId] ?? []).reduce((a, m) => Math.max(a, m.seq ?? 0), 0);
+    for (const m of msgs) {
+      if ((m.seq ?? 0) <= prevLast) continue;
+      if (me && m.by === me) continue;
+      if (meLow && m.mentions?.includes(meLow)) {
+        out.push(`room [#${roomId}] ${m.by} mentioned you: ${cut(m.t, 140)}`);
+      }
+    }
+  }
   return out;
 }
 
@@ -122,10 +155,29 @@ function readMissions(dir) {
   return out;
 }
 
-/** The project's board, memory, and missions now. */
+function readRooms(dir) {
+  const rdir = path.join(dir, "rooms");
+  if (!fs.existsSync(rdir)) return [];
+  const out = [];
+  try {
+    for (const name of fs.readdirSync(rdir)) {
+      if (!name.endsWith(".json")) continue;
+      const r = readJson(path.join(rdir, name));
+      if (r) out.push(r);
+    }
+  } catch {}
+  return out;
+}
+
+/** The project's board, memory, missions, and chat rooms now. */
 function current(workspace) {
   const dir = path.join(workspace, ".bytehive");
-  return snapshotOf(readJson(path.join(dir, "board.json")), readJson(path.join(dir, "memory.json")), readMissions(dir));
+  return snapshotOf(
+    readJson(path.join(dir, "board.json")),
+    readJson(path.join(dir, "memory.json")),
+    readMissions(dir),
+    readRooms(dir),
+  );
 }
 
 async function main(kind) {

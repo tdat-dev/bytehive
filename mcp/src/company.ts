@@ -165,6 +165,118 @@ function readMissions(root: string, jobId?: string): unknown {
   return out;
 }
 
+interface RoomKeyPoint {
+  id: string;
+  kind: string;
+  text: string;
+  author: string;
+  refs?: string[];
+  seq: number;
+  resolved?: boolean;
+}
+
+interface RoomMessage {
+  seq: number;
+  ts: number;
+  fromId: string;
+  fromName: string;
+  role: string;
+  kind: string;
+  text: string;
+  artifact?: string;
+  pinId?: string;
+}
+
+interface RoomFile {
+  id: string;
+  title: string;
+  floorId?: string;
+  nextSeq?: number;
+  messages?: RoomMessage[];
+  keyPoints?: RoomKeyPoint[];
+  cursors?: Record<string, number>;
+}
+
+const safeRoomFile = (id: string) => id.replace(/[^a-zA-Z0-9_-]/g, "_") || "team-hq";
+
+function readCursorMap(root: string, personId: string): Record<string, number> {
+  const file = path.join(root, "rooms", "cursors", `${safeRoomFile(personId)}.json`);
+  try {
+    return parseOwned<Record<string, number>>(fs.readFileSync(file, "utf8"));
+  } catch {
+    return {};
+  }
+}
+
+function writeCursorMap(root: string, personId: string, map: Record<string, number>): void {
+  const dir = path.join(root, "rooms", "cursors");
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, `${safeRoomFile(personId)}.json`), JSON.stringify(map));
+}
+
+/** Reads a group chat room in token-saving delta or lossless digest mode and advances this agent's cursor. */
+export function readRoomDelta(
+  root: string,
+  personId: string,
+  roomId = "team-hq",
+  mode: "delta" | "digest" | "full" = "delta",
+): unknown {
+  const id = roomId.trim() || "team-hq";
+  const file = path.join(root, "rooms", `${safeRoomFile(id)}.json`);
+  if (!fs.existsSync(file)) {
+    const dir = path.join(root, "rooms");
+    const available = fs.existsSync(dir)
+      ? fs.readdirSync(dir).filter((n) => n.endsWith(".json")).map((n) => n.slice(0, -5))
+      : [];
+    return { room: id, keyPoints: [], messages: [], note: "Room has no messages yet.", availableRooms: available };
+  }
+  const room = parseOwned<RoomFile>(fs.readFileSync(file, "utf8"));
+  const allMsgs = room.messages ?? [];
+  const activePins = (room.keyPoints ?? []).filter((k) => !k.resolved);
+  const latestSeq = allMsgs.length ? allMsgs[allMsgs.length - 1].seq : 0;
+
+  const cursorMap = readCursorMap(root, personId);
+  const engineCursor = room.cursors?.[personId] ?? 0;
+  const cursor = Math.max(engineCursor, cursorMap[id] ?? 0);
+
+  if (mode === "full") {
+    if (latestSeq > cursor) {
+      cursorMap[id] = latestSeq;
+      writeCursorMap(root, personId, cursorMap);
+    }
+    return { room: room.id, title: room.title, mode: "full", keyPoints: activePins, messages: allMsgs };
+  }
+
+  const unread = allMsgs.filter((m) => m.seq > cursor);
+  const compact = mode === "digest" || cursor === 0 || unread.length > 8;
+  const shown = compact ? allMsgs.slice(-6) : unread;
+  const compactedCount = compact ? Math.max(0, (mode === "digest" ? allMsgs.length : unread.length) - shown.length) : 0;
+
+  if (latestSeq > cursor) {
+    cursorMap[id] = latestSeq;
+    writeCursorMap(root, personId, cursorMap);
+  }
+
+  return {
+    room: room.id,
+    title: room.title,
+    mode: compact ? "digest" : "delta",
+    cursorBefore: cursor,
+    cursorNow: latestSeq,
+    compactedMessages: compactedCount,
+    keyPoints: activePins.map((k) => ({ id: k.id, kind: k.kind, author: k.author, text: k.text, ...(k.refs?.length ? { refs: k.refs } : {}) })),
+    messages: shown.map((m) => ({
+      seq: m.seq,
+      from: m.fromName,
+      role: m.role,
+      kind: m.kind,
+      text: m.text,
+      ...(m.pinId ? { pin: m.pinId } : {}),
+      ...(m.artifact ? { artifact: m.artifact } : {}),
+    })),
+  };
+}
+
 type Reply = { content: { type: "text"; text: string }[]; isError?: boolean };
 const reply = (fn: () => unknown): Reply => {
   try {
@@ -253,5 +365,49 @@ export function registerCompanyTools(server: McpServer, personId: string, root =
     if (!trimmed) throw new Error("notes must not be empty");
     queueRequest(root, { type: "stage-verdict", ts: Date.now(), from: personId, job, stage, pass, notes: trimmed });
     return pass ? `verdict PASS recorded for ${stage}` : `verdict FAIL recorded for ${stage}; author notified`;
+  }));
+
+  server.registerTool("room_post", {
+    description: "Post a concise message to a shared team group chat room (`team-hq`, `proj-<floor>`, `mission-<job>`, or `dm-<person>`). Zero-broadcast by default: leave `notify` empty for FYI updates (0 wake tokens) or name only teammates who must act next. Use `pinKind` + `pinText` to preserve key decisions, constraints, artifacts, or open questions losslessly across compactions.",
+    inputSchema: {
+      room: z.string().default("team-hq").describe("Room id: team-hq, proj-<floor>, mission-<job>, or dm-<person>"),
+      text: z.string().describe("Concise message for the room"),
+      notify: z.array(z.string()).optional().describe("Specific teammate names/roles to wake (empty = silent FYI, 0 extra tokens)"),
+      pinKind: z.enum(["decision", "constraint", "artifact", "question"]).optional().describe("Pin this point to the lossless room ledger"),
+      pinText: z.string().optional().describe("Short lossless summary for the pin (defaults to text)"),
+      resolvePin: z.string().optional().describe("Pin id to mark resolved (e.g. Q1)"),
+      artifact: z.string().optional().describe("Optional related file path"),
+    },
+  }, async ({ room, text, notify, pinKind, pinText, resolvePin, artifact }) => reply(() => {
+    company(root);
+    const trimmed = text.trim();
+    if (!trimmed) throw new Error("text must not be empty");
+    const targetRoom = room.trim() || "team-hq";
+    queueRequest(root, {
+      type: "room-post",
+      ts: Date.now(),
+      from: personId,
+      room: targetRoom,
+      text: trimmed,
+      notify: notify ?? [],
+      pinKind,
+      pinText,
+      resolvePin,
+      artifact,
+    });
+    return notify?.length
+      ? `posted to #${targetRoom}; waking ${notify.join(", ")} with unread delta`
+      : `posted silently to #${targetRoom} (0 extra wake tokens)`;
+  }));
+
+  server.registerTool("room_read", {
+    description: "Read a shared team chat room without reloading old context. Default `delta` mode returns only unread messages since your cursor (or lossless pinned key points + last 6 messages on cold start) and advances your cursor.",
+    inputSchema: {
+      room: z.string().default("team-hq").describe("Room id: team-hq, proj-<floor>, mission-<job>"),
+      mode: z.enum(["delta", "digest", "full"]).optional().default("delta").describe("delta = unread only (cheapest), digest = all active key points + last 6 msgs, full = hot window"),
+    },
+  }, async ({ room, mode }) => reply(() => {
+    company(root);
+    return readRoomDelta(root, personId, room, mode ?? "delta");
   }));
 }

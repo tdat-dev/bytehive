@@ -21,7 +21,15 @@ pub(super) fn empty_seats<'a>(people: &[String], seats: impl Iterator<Item = (&'
 
 impl Inbox {
     pub(super) fn co_tidy(&mut self, people: &[String], cx: &mut Context<Self>) {
-        let seats = self.fleet.seats.iter().filter_map(|s| Some((s.spec.person.as_deref()?, s.spec.worktree.as_deref(), s.changes.empty)));
+        let Some(root) = self.co_active_root() else { return };
+        let root_str = root.to_string_lossy().into_owned();
+        let seats = self.fleet.seats.iter().filter_map(|s| {
+            let sr = s.spec.company_root.as_deref()?;
+            if !crate::presets::same_folder(sr, &root_str) {
+                return None;
+            }
+            Some((s.spec.person.as_deref()?, s.spec.worktree.as_deref(), s.changes.empty))
+        });
         for person in empty_seats(people, seats) {
             let Some(i) = self.co_seat(&person) else { continue };
             let Some(wt) = self.fleet.seats[i].spec.worktree.clone() else { continue };

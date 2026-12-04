@@ -371,10 +371,11 @@ fn switches_ceo_and_team_ai_and_hires_specialist_directly() {
     t.e.set_person_cli(&mut t.host, "founder", "codex").unwrap();
     assert_eq!(t.e.state().unwrap().company.people[0].cli, "codex");
 
-    let pid = t.e.hire_specialist(&mut t.host, "designer", "agy").unwrap();
+    let pid = t.e.hire_specialist(&mut t.host, "designer", "agy", Some(&fid)).unwrap();
     let hired = t.e.state().unwrap().company.people.iter().find(|p| p.id == pid).unwrap();
     assert_eq!(hired.role, "designer");
     assert_eq!(hired.cli, "agy");
+    assert_eq!(hired.floor.as_deref(), Some(fid.as_str()));
 
     t.e.set_team_ai(&mut t.host, "opencode").unwrap();
     assert!(t.e.state().unwrap().company.people.iter().all(|p| p.cli == "opencode"));
@@ -384,13 +385,61 @@ fn switches_ceo_and_team_ai_and_hires_specialist_directly() {
 #[test]
 fn hires_a_squad_in_one_click_and_persists_shared_team_brain() {
     let mut t = T::new();
-    t.e.connect_project(&mut t.host, A).unwrap();
-    let ids = t.e.hire_squad(&mut t.host, &["researcher", "designer", "developer", "qa"], "codex").unwrap();
+    let f1 = t.e.connect_project(&mut t.host, A).unwrap();
+    let f2 = t.e.connect_project(&mut t.host, B).unwrap();
+    let ids = t.e.hire_squad(&mut t.host, &["researcher", "designer", "developer", "qa"], "codex", Some(&f2)).unwrap();
     assert_eq!(ids.len(), 4);
-    // Calling again skips roles already on the floor.
-    let again = t.e.hire_squad(&mut t.host, &["researcher", "designer"], "codex").unwrap();
+    assert!(t.e.state().unwrap().company.people.iter().filter(|p| ids.contains(&p.id)).all(|p| p.floor.as_deref() == Some(f2.as_str())));
+    // Calling again on the same floor skips roles already on that floor.
+    let again = t.e.hire_squad(&mut t.host, &["researcher", "designer"], "codex", Some(&f2)).unwrap();
     assert!(again.is_empty());
+    // Can disconnect an empty floor (f1), but refuses disconnecting a floor with staff (f2).
+    assert!(t.e.remove_floor(&mut t.host, &f2).is_err());
+    t.e.remove_floor(&mut t.host, &f1).unwrap();
 
     t.e.save_team_brain(&mut t.host, "Brand voice: crisp, dark theme, zero fluff.").unwrap();
     assert!(t.e.team_brain().contains("Brand voice"));
+}
+
+#[test]
+fn group_chat_uses_selective_wake_delta_delivery_and_lossless_pins() {
+    let mut t = T::new();
+    let proj_dir = tempfile::tempdir().unwrap();
+    let dir_str = proj_dir.path().to_string_lossy().to_string();
+    let fid = t.e.connect_project(&mut t.host, &dir_str).unwrap();
+    let dev_id = t.e.hire_specialist(&mut t.host, "developer", "claude", Some(&fid)).unwrap();
+    let qa_id = t.e.hire_specialist(&mut t.host, "qa", "claude", Some(&fid)).unwrap();
+    let dev_name = t.e.state().unwrap().company.people.iter().find(|p| p.id == dev_id).unwrap().name.clone();
+    t.clear_said();
+
+    let room = format!("proj-{fid}");
+    // Owner mentions only the developer and pins a constraint -> ONLY developer wakes, not QA or CEO.
+    t.e.post_owner_chat(
+        &mut t.host,
+        &room,
+        Some(&fid),
+        &format!("@{dev_name} keep bundle under 200KB"),
+        Some(crate::company::chat::KeyPointKind::Constraint),
+    )
+    .unwrap();
+    assert!(t.e.said.iter().any(|(who, text, _)| who == &dev_id && text.contains("keep bundle under 200KB")));
+    assert!(!t.e.said.iter().any(|(who, _, _)| who == &qa_id), "unmentioned QA must spend 0 tokens");
+    assert_eq!(t.e.view().rooms.get(&room).unwrap().key_points.len(), 1);
+
+    // Silent FYI from developer via room-post with empty notify wakes nobody (0 tokens).
+    t.clear_said();
+    t.request(serde_json::json!({
+        "type": "room-post",
+        "ts": 1000,
+        "from": dev_id,
+        "room": room,
+        "text": "Bundle verified at 142KB",
+        "notify": [],
+        "pinKind": "decision",
+        "pinText": "Bundle size locked at 142KB"
+    }));
+    assert!(t.e.said.is_empty(), "FYI post with empty notify must not wake anyone");
+    let r = t.e.view().rooms.get(&room).unwrap().clone();
+    assert_eq!(r.key_points.len(), 2);
+    assert_eq!(r.messages.len(), 2);
 }

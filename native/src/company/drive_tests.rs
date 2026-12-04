@@ -1,7 +1,7 @@
 use super::*;
 
 fn ask(dir: &str, worktree: bool) -> Prepare {
-    Prepare { seat: "s1".into(), person: "p1".into(), name: "Ana".into(), dir: dir.into(), claude: false, worktree }
+    Prepare { company_root: PathBuf::from(dir), seat: "s1".into(), person: "p1".into(), name: "Ana".into(), dir: dir.into(), claude: false, worktree }
 }
 
 #[test]

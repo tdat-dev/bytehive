@@ -103,6 +103,19 @@ fn puts_the_company_under_the_home_folder() {
 }
 
 #[test]
+fn isolates_each_project_folder_into_its_own_team_root() {
+    let base = Path::new("C:\\Users\\me\\.bytehive\\company");
+    let a = project_root(base, "D:\\work\\alpha");
+    let a_slash = project_root(base, "d:/work/ALPHA/");
+    let b = project_root(base, "D:\\work\\beta");
+    let same_name_other_dir = project_root(base, "C:\\other\\alpha");
+    assert_eq!(a, a_slash);
+    assert_ne!(a, b);
+    assert_ne!(a, same_name_other_dir);
+    assert!(a.starts_with(base.join("projects")));
+}
+
+#[test]
 fn starts_an_empty_company_when_there_is_no_file() {
     let dir = tempfile::tempdir().unwrap();
     assert_eq!(load_company(dir.path()).unwrap().people[0].name, "Founder");

@@ -127,6 +127,7 @@ pub fn read(json: &str) -> Result<Found, String> {
                 merged_into: None,
                 role: None,
                 person: None,
+                company_root: None,
             });
         }
     }
