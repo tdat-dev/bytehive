@@ -76,9 +76,7 @@ fn main() {
     std::thread::spawn(harness::sync_globals);
     gpui_kit::application().with_assets(icons::Icons).run(|cx| {
         gpui_kit::init(cx);
-        // Default to Grok Bot crisp Light Mode for the Team Agents home workspace
-        // so Textarea / Input widgets render dark #1C1C1C ink on #FFFFFF surfaces.
-        gpui_kit::component::theme::Theme::change(gpui_kit::component::theme::ThemeMode::Light, None, cx);
+        gpui_kit::component::theme::Theme::change(gpui_kit::component::theme::ThemeMode::Dark, None, cx);
         keys::install();
         stall::start(cx);
         cx.text_system().add_fonts(FONTS.iter().map(|f| Cow::Borrowed(*f)).collect()).expect("bundled fonts");

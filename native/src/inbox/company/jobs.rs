@@ -13,16 +13,16 @@ use super::*;
 /// plan is ink, not honey: honey is the rail's one button.
 fn job_dot(status: &JobStatus) -> u32 {
     match status {
-        JobStatus::Running => WORK,
-        JobStatus::AwaitingPlan => INK,
-        _ => STOP,
+        JobStatus::Running => work(),
+        JobStatus::AwaitingPlan => ink(),
+        _ => stop(),
     }
 }
 
 impl Inbox {
     pub(super) fn co_jobs(&self, m: &OfficeModel, cx: &mut Context<Self>) -> AnyElement {
         if m.jobs.is_empty() {
-            return text(BODY, INK_2).py(px(S1)).child(NO_JOB).into_any_element();
+            return text(BODY, ink2()).py(px(S1)).child(NO_JOB).into_any_element();
         }
         let lines: Vec<AnyElement> = m.jobs.iter().map(|j| self.co_job(j, cx)).collect();
         div().id("co-jobs").flex().flex_col().flex_none().max_h(relative(0.4)).overflow_y_scroll().children(lines).into_any_element()
@@ -42,8 +42,8 @@ impl Inbox {
             .justify_center()
             .rounded(px(R_CONTROL))
             .cursor_pointer()
-            .when(menu_open, |s| s.bg(c(OVER)))
-            .hover(|s| s.bg(c(RAISED)))
+            .when(menu_open, |s| s.bg(c(over())))
+            .hover(|s| s.bg(c(raised())))
             .tooltip(tip(more_for(&j.title)))
             // Its own press: the page's closes the menu.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -51,7 +51,7 @@ impl Inbox {
                 this.company.menu = if this.company.menu.as_deref() == Some(id.as_str()) { None } else { Some(id.clone()) };
                 cx.notify();
             }))
-            .child(svg().path("icons/ellipsis.svg").size(px(16.0)).text_color(c(INK_2)));
+            .child(svg().path("icons/ellipsis.svg").size(px(16.0)).text_color(c(ink2())));
         let row = div()
             .relative()
             .flex()
@@ -61,17 +61,17 @@ impl Inbox {
             .border_b_1()
             .border_color(line())
             .child(div().flex_none().size(px(8.0)).rounded_full().bg(c(job_dot(&j.status))))
-            .child(text(ROW, if paused { INK_2 } else { INK }).flex_1().min_w_0().truncate().child(j.title.clone()))
+            .child(text(ROW, if paused { ink2() } else { ink() }).flex_1().min_w_0().truncate().child(j.title.clone()))
             .child(
                 div()
                     .id(SharedString::from(format!("co-state-{}", j.id)))
                     .flex_none()
                     .tooltip(tip(job_tokens(j.tokens_used, j.token_cap)))
-                    .child(text(META, INK_3).whitespace_nowrap().child(job_state(&j.status, j.label, j.tokens_used, j.token_cap))),
+                    .child(text(META, ink3()).whitespace_nowrap().child(job_state(&j.status, j.label, j.tokens_used, j.token_cap))),
             )
             .child(more)
             // How far along it is, from its cards, under the line.
-            .child(div().absolute().bottom_0().left_0().h(px(2.0)).w(relative(done)).bg(c(if paused { INK_3 } else { INK_2 })));
+            .child(div().absolute().bottom_0().left_0().h(px(2.0)).w(relative(done)).bg(c(if paused { ink3() } else { ink2() })));
         let menu = menu_open.then(|| {
             let id = j.id.clone();
             div()
@@ -82,7 +82,7 @@ impl Inbox {
                 .flex()
                 .flex_col()
                 .rounded(px(R_CARD))
-                .bg(c(OVER))
+                .bg(c(over()))
                 .shadow(vec![ring(line())])
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(button(SharedString::from(format!("co-stop-{id}")), stop_word(&j.status), Btn::Danger, false, false).justify_start().w_full().on_click(cx.listener(move |this, _, _, cx| {
@@ -103,7 +103,7 @@ impl Inbox {
             this.company.confirm = None;
             cx.notify();
         }));
-        let stop = button("co-stop-yes", word, Btn::Danger, false, false).bg(c(DANGER)).text_color(c(GROUND)).font_weight(FontWeight::SEMIBOLD).on_click(cx.listener(move |this, _, _, cx| {
+        let stop = button("co-stop-yes", word, Btn::Danger, false, false).bg(c(danger())).text_color(c(ground())).font_weight(FontWeight::SEMIBOLD).on_click(cx.listener(move |this, _, _, cx| {
             this.company.confirm = None;
             this.co_stop(&id, cx);
         }));
@@ -116,11 +116,11 @@ impl Inbox {
             .gap(px(S3))
             .p(px(S6))
             .rounded(px(14.0))
-            .bg(c(PANEL))
+            .bg(c(panel()))
             .shadow(vec![ring(line()), lift()])
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(text(TITLE, INK).child(confirm_title(word)))
-            .child(text(BODY, INK_2).child(ends_here(&j.title)))
+            .child(text(TITLE, ink()).child(confirm_title(word)))
+            .child(text(BODY, ink2()).child(ends_here(&j.title)))
             .child(div().flex().justify_end().gap(px(S2)).child(keep).child(stop));
         Some(
             div()
@@ -152,7 +152,7 @@ impl Inbox {
             .on_click(cx.listener(|this, _, window, cx| this.co_give(window, cx)));
         let chips = (ask.read(cx).value().is_empty() && !compact).then(|| {
             div().flex().flex_wrap().gap(px(S2)).children(EXAMPLES.iter().map(|x| {
-                button(SharedString::from(format!("co-chip-{x}")), *x, Btn::Secondary, true, false).text_color(c(INK_2)).on_click(cx.listener(move |this, _, window, cx| this.co_chip(x, window, cx)))
+                button(SharedString::from(format!("co-chip-{x}")), *x, Btn::Secondary, true, false).text_color(c(ink2())).on_click(cx.listener(move |this, _, window, cx| this.co_chip(x, window, cx)))
             }))
         });
         let foot = div()
@@ -161,15 +161,15 @@ impl Inbox {
             .justify_between()
             .gap(px(S2))
             .when(compact, |f| f.justify_end())
-            .when(!compact, |f| f.child(text(META, INK_3).child(SEND_HINT)))
+            .when(!compact, |f| f.child(text(META, ink3()).child(SEND_HINT)))
             .child(send);
-        let error = self.company.box_failure.clone().map(|e| div().px(px(S3)).py(px(S2)).rounded(px(R_CONTROL)).bg(danger_soft()).child(text(BODY, DANGER).child(e)));
+        let error = self.company.box_failure.clone().map(|e| div().px(px(S3)).py(px(S2)).rounded(px(R_CONTROL)).bg(danger_soft()).child(text(BODY, danger()).child(e)));
         Some(
             div()
                 .flex()
                 .flex_col()
                 .gap(px(S2))
-                .child(text(if compact { TITLE } else { PAGE }, INK).child(GIVE_JOB))
+                .child(text(if compact { TITLE } else { PAGE }, ink()).child(GIVE_JOB))
                 .child(field().child(Textarea::new(ask).appearance(false).with_size(px(LEAD.0 / 0.875))))
                 .children(chips)
                 .child(foot)

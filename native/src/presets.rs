@@ -160,6 +160,9 @@ pub struct Prefs {
     /// Last opened Team Workspace room per project key ("hq", "proj:<id>", "mission:<id>", "dm:<id>").
     #[serde(default)]
     pub last_room: std::collections::HashMap<String, String>,
+    /// Grok Bot Team Workspace theme: true = Sand Dark (default), false = Sand Light.
+    #[serde(default = "yes")]
+    pub co_dark_mode: bool,
 }
 
 fn dash_port() -> u16 {

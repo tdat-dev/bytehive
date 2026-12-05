@@ -15,13 +15,13 @@ impl Inbox {
     pub(super) fn co_rail(&self, snap: &Snapshot, compact: bool, cx: &mut Context<Self>) -> Div {
         let co = &self.company;
         let error = co.failure.clone().or_else(|| snap.error.clone());
-        let mut rail = div().flex().flex_col().gap(px(S3)).min_h_0().text_color(c(INK));
+        let mut rail = div().flex().flex_col().gap(px(S3)).min_h_0().text_color(c(ink()));
         if let Some(e) = error {
-            rail = rail.child(div().px(px(S3)).py(px(S2)).rounded(px(R_CONTROL)).bg(danger_soft()).child(text(BODY, DANGER).child(e)));
+            rail = rail.child(div().px(px(S3)).py(px(S2)).rounded(px(R_CONTROL)).bg(danger_soft()).child(text(BODY, danger()).child(e)));
         }
         let Some(m) = &snap.model else {
             let note = snap.note.clone().unwrap_or_else(|| STARTING.into());
-            return rail.child(heading(NEEDS_YOU, None, None)).child(text(BODY, INK_2).child(note));
+            return rail.child(heading(NEEDS_YOU, None, None)).child(text(BODY, ink2()).child(note));
         };
         let count = (!m.needs.is_empty()).then(|| m.needs.len().to_string());
         let lead = lead_row(&m.needs);
@@ -32,8 +32,8 @@ impl Inbox {
                 .flex_col()
                 .gap(px(S1))
                 .py(px(S1))
-                .child(text(LEAD, INK).child(NOTHING_NEEDS_YOU))
-                .child(text(BODY, INK_3).child(calm_line(m.counts.people, m.counts.working)))
+                .child(text(LEAD, ink()).child(NOTHING_NEEDS_YOU))
+                .child(text(BODY, ink3()).child(calm_line(m.counts.people, m.counts.working)))
                 .into_any_element()
         } else if compact {
             let at = co.cards_at.clone();
@@ -81,7 +81,7 @@ impl Inbox {
                 .mt(px(-S2))
                 .rounded(px(R_CONTROL))
                 .cursor_pointer()
-                .hover(|s| s.bg(c(RAISED)))
+                .hover(|s| s.bg(c(raised())))
                 .on_click(cx.listener(move |_, _, _, cx| {
                     handle.scroll_to_top_of_item(first);
                     // The scroll lands on the next frame: count again once it has.
@@ -91,8 +91,8 @@ impl Inbox {
                     })
                     .detach();
                 }))
-                .child(svg().path("icons/chevron-down.svg").size(px(16.0)).text_color(c(INK_2)))
-                .child(text(ROW, INK_2).child(below(cut.len()))),
+                .child(svg().path("icons/chevron-down.svg").size(px(16.0)).text_color(c(ink2())))
+                .child(text(ROW, ink2()).child(below(cut.len()))),
         )
     }
 
@@ -116,11 +116,11 @@ impl Inbox {
                 .justify_center()
                 .gap(px(S1))
                 .h(px(32.0))
-                .bg(c(PANEL))
+                .bg(c(panel()))
                 .border_t_1()
                 .border_color(line())
                 .cursor_pointer()
-                .hover(|s| s.bg(c(RAISED)))
+                .hover(|s| s.bg(c(raised())))
                 .on_click(cx.listener(move |_, _, window, cx| {
                     // Move the rail so the first one below stands at its top, then
                     // count again once it is painted there.
@@ -129,8 +129,8 @@ impl Inbox {
                     cx.notify();
                     cx.on_next_frame(window, |_, _, cx| cx.notify());
                 }))
-                .child(svg().path("icons/chevron-down.svg").size(px(16.0)).text_color(c(INK_2)))
-                .child(text(ROW, INK_2).child(words)),
+                .child(svg().path("icons/chevron-down.svg").size(px(16.0)).text_color(c(ink2())))
+                .child(text(ROW, ink2()).child(words)),
         )
     }
 
@@ -145,11 +145,11 @@ impl Inbox {
         let face = who(r, m).map(|p| p.name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_else(|| "?".into()));
         let mut head = div().flex().items_center().gap(px(S3)).w_full().min_w_0();
         if let Some(initial) = face {
-            head = head.child(div().flex_none().size(px(40.0)).rounded_full().bg(c(OVER)).flex().items_center().justify_center().child(text(TITLE, INK).child(initial)));
+            head = head.child(div().flex_none().size(px(40.0)).rounded_full().bg(c(over())).flex().items_center().justify_center().child(text(TITLE, ink()).child(initial)));
         }
-        let mut who_col = div().flex().flex_col().min_w_0().child(text(ROW, INK).child(w.name.clone()));
+        let mut who_col = div().flex().flex_col().min_w_0().child(text(ROW, ink()).child(w.name.clone()));
         if let Some(sub) = w.sub.clone() {
-            who_col = who_col.child(text(META, INK_3).truncate().child(sub));
+            who_col = who_col.child(text(META, ink3()).truncate().child(sub));
         }
         head = head.child(who_col);
         let key = r.key.clone();
@@ -165,17 +165,17 @@ impl Inbox {
                 .rounded(px(R_CONTROL))
                 .on_click(cx.listener(move |this, _, window, cx| this.co_go(to.clone(), window, cx)))
                 .child(head)
-                .child(div().ml_auto().flex_none().child(svg().path("icons/chevron-right.svg").size(px(16.0)).text_color(c(INK_3)).group_hover("co-go", |s| s.text_color(c(INK)))))
+                .child(div().ml_auto().flex_none().child(svg().path("icons/chevron-right.svg").size(px(16.0)).text_color(c(ink3())).group_hover("co-go", |s| s.text_color(c(ink())))))
                 .into_any_element()
         } else {
             head.into_any_element()
         };
         let buttons: Vec<AnyElement> = row_buttons(r, look, m).into_iter().map(|b| self.co_button(r, &target, b, cx)).collect();
         let acts = div().flex().flex_wrap().justify_end().gap(px(S2)).children(buttons);
-        let what = (!w.what.is_empty()).then(|| text(BODY, INK).child(w.what.clone()));
-        let more = (!w.more.is_empty()).then(|| text(META, INK_2).child(w.more.clone()));
+        let what = (!w.what.is_empty()).then(|| text(BODY, ink()).child(w.what.clone()));
+        let more = (!w.more.is_empty()).then(|| text(META, ink2()).child(w.more.clone()));
         // Everything here waits on you: amber, as the Inbox's rows that need you.
-        let mut card = card().bg(c(HONEY).opacity(0.08)).shadow(vec![ring(c(HONEY).opacity(0.3))]).id(SharedString::from(format!("co-card-{key}"))).child(top);
+        let mut card = card().bg(c(honey()).opacity(0.08)).shadow(vec![ring(c(honey()).opacity(0.3))]).id(SharedString::from(format!("co-card-{key}"))).child(top);
         if r.kind == NeedKind::Plan {
             card = card.children(what).children(self.co_details(r, cx)).children(self.co_note(&job, asking, short, cx)).child(acts);
         } else {
@@ -218,22 +218,22 @@ impl Inbox {
             .items_center()
             .gap(px(S1))
             .cursor_pointer()
-            .text_color(c(INK_2))
-            .hover(|s| s.text_color(c(INK)))
+            .text_color(c(ink2()))
+            .hover(|s| s.text_color(c(ink())))
             .on_click(cx.listener(move |this, _, _, cx| {
                 if !this.company.unfolded.remove(&key) {
                     this.company.unfolded.insert(key.clone());
                 }
                 cx.notify();
             }))
-            .child(svg().path(if open { "icons/chevron-down.svg" } else { "icons/chevron-right.svg" }).size(px(12.0)).text_color(c(INK_2)))
-            .child(text(META, INK_2).child(DETAILS));
+            .child(svg().path(if open { "icons/chevron-down.svg" } else { "icons/chevron-right.svg" }).size(px(12.0)).text_color(c(ink2())))
+            .child(text(META, ink2()).child(DETAILS));
         let mut fold = div().flex().flex_col().child(summary);
         if open {
             let items = plan_items(plan, &r.detail).into_iter().map(|(term, words, prompt)| {
-                let dd = text(META, INK).child(words);
-                let dd = if prompt { dd.p(px(S2)).rounded(px(R_CONTROL)).bg(c(GROUND)) } else { dd };
-                div().flex().flex_col().mt(px(S2)).child(text(META, INK_3).child(term)).child(dd)
+                let dd = text(META, ink()).child(words);
+                let dd = if prompt { dd.p(px(S2)).rounded(px(R_CONTROL)).bg(c(ground())) } else { dd };
+                div().flex().flex_col().mt(px(S2)).child(text(META, ink3()).child(term)).child(dd)
             });
             fold = fold.child(div().mt(px(S1)).flex().flex_col().children(items));
         }
@@ -255,12 +255,12 @@ impl Inbox {
             .justify_center()
             .rounded(px(R_CONTROL))
             .cursor_pointer()
-            .hover(|s| s.bg(c(RAISED)))
+            .hover(|s| s.bg(c(raised())))
             .tooltip(tip(CLOSE_NOTE))
             .on_click(cx.listener(move |this, _, _, cx| this.co_unask(&j, cx)))
-            .child(svg().path("icons/x.svg").size(px(16.0)).text_color(c(INK_2)));
-        let head = div().flex().items_center().justify_between().gap(px(S2)).child(text(ROW, INK).child(WHY_LABEL)).child(close);
-        let wrong = short.then(|| text(META, DANGER).mt(px(S1)).child(NOTE_NEEDED));
+            .child(svg().path("icons/x.svg").size(px(16.0)).text_color(c(ink2())));
+        let head = div().flex().items_center().justify_between().gap(px(S2)).child(text(ROW, ink()).child(WHY_LABEL)).child(close);
+        let wrong = short.then(|| text(META, danger()).mt(px(S1)).child(NOTE_NEEDED));
         Some(div().flex().flex_col().gap(px(S1)).child(head).child(field().child(Textarea::new(note).appearance(false).with_size(px(BODY.0 / 0.875)))).children(wrong).into_any_element())
     }
 }
@@ -272,7 +272,7 @@ fn heading(words: &'static str, count: Option<String>, meta: Option<&'static str
         .flex()
         .items_baseline()
         .gap(px(S2))
-        .child(text(TITLE, INK).child(words))
-        .children(count.map(|n| text(TITLE, INK).child(n)))
-        .children(meta.map(|m| text(META, INK_3).ml_auto().child(m)))
+        .child(text(TITLE, ink()).child(words))
+        .children(count.map(|n| text(TITLE, ink()).child(n)))
+        .children(meta.map(|m| text(META, ink3()).ml_auto().child(m)))
 }

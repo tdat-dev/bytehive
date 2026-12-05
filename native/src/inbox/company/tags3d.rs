@@ -152,10 +152,10 @@ fn settle(tags: &mut [Box2], marks: &[Box2]) {
 
 fn tone(t: Tone) -> (u32, FontWeight) {
     match t {
-        Tone::Name => (INK, FontWeight::SEMIBOLD),
-        Tone::Plain => (INK, FontWeight::NORMAL),
-        Tone::Soft => (INK_2, FontWeight::NORMAL),
-        Tone::Honey => (HONEY, FontWeight::SEMIBOLD),
+        Tone::Name => (ink(), FontWeight::SEMIBOLD),
+        Tone::Plain => (ink(), FontWeight::NORMAL),
+        Tone::Soft => (ink2(), FontWeight::NORMAL),
+        Tone::Honey => (honey(), FontWeight::SEMIBOLD),
     }
 }
 
@@ -165,8 +165,8 @@ fn words_width(runs: &[(String, Tone)], window: &Window) -> f32 {
     let styled: Vec<TextRun> = runs
         .iter()
         .map(|(s, t)| {
-            let (ink, weight) = tone(*t);
-            TextRun { len: s.len(), font: Font { weight, ..font("Geist") }, color: c(ink), background_color: None, underline: None, strikethrough: None }
+            let (ink_c, weight) = tone(*t);
+            TextRun { len: s.len(), font: Font { weight, ..font("Geist") }, color: c(ink_c), background_color: None, underline: None, strikethrough: None }
         })
         .collect();
     f32::from(window.text_system().shape_line(text.into(), px(META.0), &styled, None).width)
@@ -203,10 +203,10 @@ impl Inbox {
         let id = SharedString::from(format!("tag3d-{:?}-{}", t.key.0, t.key.1));
         let to = t.to.clone();
         let words = t.runs.into_iter().map(|(s, tn)| {
-            let (ink, weight) = tone(tn);
-            div().flex_none().text_color(c(ink)).font_weight(weight).child(s)
+            let (ink_c, weight) = tone(tn);
+            div().flex_none().text_color(c(ink_c)).font_weight(weight).child(s)
         });
-        let ring_tone = if t.needs { c(HONEY).opacity(0.45) } else { line() };
+        let ring_tone = if t.needs { c(honey()).opacity(0.45) } else { line() };
         let mut tag = div()
             .id(id)
             .absolute()
@@ -218,14 +218,14 @@ impl Inbox {
             .items_center()
             .gap(px(0.0))
             .rounded(px(R_CONTROL))
-            .bg(c(PANEL))
+            .bg(c(panel()))
             .shadow(vec![ring(ring_tone)])
             .text_size(px(META.0))
             .whitespace_nowrap()
             .children(words)
-            .when(t.chevron, |d| d.child(div().ml(px(S1)).child(svg().path("icons/chevron-right.svg").size(px(CHEVRON)).text_color(c(INK_3)))));
+            .when(t.chevron, |d| d.child(div().ml(px(S1)).child(svg().path("icons/chevron-right.svg").size(px(CHEVRON)).text_color(c(ink3())))));
         if let Some(go) = to {
-            tag = tag.cursor_pointer().hover(|s| s.bg(c(RAISED))).occlude().on_click(cx.listener(move |this, _, window, cx| match &go {
+            tag = tag.cursor_pointer().hover(|s| s.bg(c(raised()))).occlude().on_click(cx.listener(move |this, _, window, cx| match &go {
                 Go::Floor(f) => this.co_level(Level::Floor(f.clone()), cx),
                 Go::Desk(p) => this.co_go(Target::Desk(p.clone()), window, cx),
             }));
@@ -236,7 +236,7 @@ impl Inbox {
             let x0 = (a.x as f32).max(b.x - LEADER);
             div()
                 .child(div().absolute().left(px(x0)).top(px(y)).w(px((b.x - x0).max(0.0))).h(px(1.0)).bg(line_control()))
-                .child(div().absolute().left(px(x0 - 2.5)).top(px(y - 2.0)).size(px(5.0)).rounded_full().bg(c(INK_2)))
+                .child(div().absolute().left(px(x0 - 2.5)).top(px(y - 2.0)).size(px(5.0)).rounded_full().bg(c(ink2())))
         });
         div().children(leader).child(tag).into_any_element()
     }

@@ -12,11 +12,11 @@ use super::*;
 /// on you, as the Inbox's rows.
 fn state_look(s: OfficeState) -> (&'static str, u32) {
     match s {
-        OfficeState::Needs => ("Needs you", HONEY),
-        OfficeState::Working => ("Working", WORK),
-        OfficeState::Review => ("Ready to review", REVIEW),
-        OfficeState::Idle => ("Idle", STOP),
-        OfficeState::Stopped => ("Stopped", STOP),
+        OfficeState::Needs => ("Needs you", honey()),
+        OfficeState::Working => ("Working", work()),
+        OfficeState::Review => ("Ready to review", review()),
+        OfficeState::Idle => ("Idle", stop()),
+        OfficeState::Stopped => ("Stopped", stop()),
     }
 }
 
@@ -36,7 +36,7 @@ impl Inbox {
     fn co_floor(&self, f: &OfficeFloor, m: &OfficeModel, cx: &mut Context<Self>) -> Div {
         let people: Vec<AnyElement> = f.people.iter().map(|p| self.co_person(p, m, cx)).collect();
         let meta = floor_meta(f.people.len() as u64, f.needs);
-        let body = if people.is_empty() { vec![text(META, INK_3).px(px(10.0)).py(px(S1)).child(NOBODY_HERE).into_any_element()] } else { people };
+        let body = if people.is_empty() { vec![text(META, ink3()).px(px(10.0)).py(px(S1)).child(NOBODY_HERE).into_any_element()] } else { people };
         block(Some(f.name.clone().into()), Some(meta), f.lit || f.open, body)
     }
 
@@ -57,21 +57,21 @@ impl Inbox {
             .rounded(px(12.0))
             .cursor_pointer()
             // The Inbox's rows: amber for who waits on you, a faint lift for the rest.
-            .when(waits, |s| s.bg(c(HONEY).opacity(0.12)).shadow(vec![ring(c(HONEY).opacity(0.3))]).hover(|s| s.bg(c(HONEY).opacity(0.17))))
+            .when(waits, |s| s.bg(c(honey()).opacity(0.12)).shadow(vec![ring(c(honey()).opacity(0.3))]).hover(|s| s.bg(c(honey()).opacity(0.17))))
             .when(!waits, |s| s.hover(|s| s.bg(white_at(0.03))))
             .tooltip(tip(open_desk(&p.name)))
             .on_click(cx.listener(move |this, _, window, cx| this.co_go(to.clone(), window, cx)))
-            .child(div().flex_none().size(px(32.0)).rounded_full().bg(c(OVER)).flex().items_center().justify_center().child(text(ROW, INK).child(p.name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default())))
+            .child(div().flex_none().size(px(32.0)).rounded_full().bg(c(over())).flex().items_center().justify_center().child(text(ROW, ink()).child(p.name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default())))
             .child(
                 div()
                     .flex()
                     .flex_col()
                     .flex_1()
                     .min_w_0()
-                    .child(div().flex().items_baseline().gap(px(S2)).min_w_0().child(text(ROW, INK).flex_none().child(p.name.clone())).children(role.map(|r| text(META, INK_3).min_w_0().truncate().child(r))))
-                    .child(div().flex().items_center().gap(px(S2)).min_w_0().child(div().flex_none().size(px(8.0)).rounded_full().bg(c(tone))).child(text(META, INK_2).min_w_0().truncate().child(line))),
+                    .child(div().flex().items_baseline().gap(px(S2)).min_w_0().child(text(ROW, ink()).flex_none().child(p.name.clone())).children(role.map(|r| text(META, ink3()).min_w_0().truncate().child(r))))
+                    .child(div().flex().items_center().gap(px(S2)).min_w_0().child(div().flex_none().size(px(8.0)).rounded_full().bg(c(tone))).child(text(META, ink2()).min_w_0().truncate().child(line))),
             )
-            .child(svg().path("icons/chevron-right.svg").size(px(16.0)).text_color(c(INK_3)))
+            .child(svg().path("icons/chevron-right.svg").size(px(16.0)).text_color(c(ink3())))
             .into_any_element()
     }
 }
@@ -88,9 +88,9 @@ fn block(name: Option<SharedString>, meta: Option<String>, lit: bool, people: Ve
             .px(px(10.0))
             .text_size(px(12.5))
             .font_weight(FontWeight::SEMIBOLD)
-            .text_color(c(if lit { INK } else { INK_2 }))
+            .text_color(c(if lit { ink() } else { ink2() }))
             .child(div().min_w_0().truncate().child(name))
-            .children(meta.map(|m| text(META, INK_3).font_weight(FontWeight::NORMAL).child(m)))
+            .children(meta.map(|m| text(META, ink3()).font_weight(FontWeight::NORMAL).child(m)))
     });
     div().flex().flex_col().gap(px(2.0)).children(head).children(people)
 }

@@ -187,12 +187,30 @@ impl CompanyUi {
 }
 
 impl Inbox {
+    pub(super) fn co_sync_theme(&self, cx: &mut Context<Self>) {
+        let dark = self.prefs.co_dark_mode;
+        look::set_dark_mode(dark);
+        let mode = if dark {
+            gpui_kit::component::theme::ThemeMode::Dark
+        } else {
+            gpui_kit::component::theme::ThemeMode::Light
+        };
+        gpui_kit::component::theme::Theme::change(mode, None, cx);
+    }
+
+    pub(super) fn co_toggle_dark_mode(&mut self, cx: &mut Context<Self>) {
+        self.prefs.co_dark_mode = !self.prefs.co_dark_mode;
+        self.prefs.save();
+        self.co_sync_theme(cx);
+        cx.notify();
+    }
+
     pub(in crate::inbox) fn open_company(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.palette = None;
         self.menu = None;
         self.popup = None;
         crate::keys::set_active(false);
-        gpui_kit::component::theme::Theme::change(gpui_kit::component::theme::ThemeMode::Light, None, cx);
+        self.co_sync_theme(cx);
         self.company.open = true;
         self.company.desk = None;
         if self.company.ask.is_none() {

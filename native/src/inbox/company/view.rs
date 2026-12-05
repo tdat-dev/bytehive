@@ -13,6 +13,7 @@ const JOB_BOX_SHARE: f32 = 0.38;
 
 impl Inbox {
     pub(in crate::inbox) fn company_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        self.co_sync_theme(cx);
         self.co_ensure_projects();
         if self.company.ask.is_none() {
             let ask = cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 8).submit_on_enter(true));
@@ -72,14 +73,14 @@ impl Inbox {
                 .min_w_0()
                 .min_h_0()
                 .p(px(S6))
-                .bg(c(GROUND))
+                .bg(c(ground()))
                 .flex()
                 .flex_col()
                 .items_center()
                 .justify_center()
                 .gap(px(S3))
-                .child(text(PAGE, INK).child("One Project, One Dedicated Team"))
-                .child(text(LEAD, INK_2).child("Open a project folder to start its own Grok Bot-style team chat and roster."))
+                .child(text(PAGE, ink()).child("One Project, One Dedicated Team"))
+                .child(text(LEAD, ink2()).child("Open a project folder to start its own Grok Bot-style team chat and roster."))
                 .child(button("co-empty-open-proj", "+ Open Project Folder", Btn::Primary, false, false).on_click(cx.listener(|this, _, window, cx| this.co_pick_project(window, cx))))
                 .into_any_element()
         } else {
@@ -92,15 +93,15 @@ impl Inbox {
                     None => div()
                         .flex_1()
                         .min_w_0()
-                        .bg(c(GROUND))
+                        .bg(c(ground()))
                         .flex()
                         .items_center()
                         .justify_center()
-                        .child(text(BODY, INK_2).child(snap.note.clone().unwrap_or_else(|| words::STARTING.into())))
+                        .child(text(BODY, ink2()).child(snap.note.clone().unwrap_or_else(|| words::STARTING.into())))
                         .into_any_element(),
                 };
                 let inspecting = !matches!(self.company.right_panel, RightPanel::Decisions);
-                // Exact Grok Bot Info Pane (`320px`, `#FCFCFC`, closed by default).
+                // Grok Bot Info Pane (`320px`, closed by default).
                 let show_right = inspecting || self.company.right_open || needs > 0;
                 let mut row = div().flex().flex_1().min_w_0().min_h_0().child(left_and_center);
                 if show_right {
@@ -110,7 +111,7 @@ impl Inbox {
                         .items_center()
                         .justify_between()
                         .gap(px(4.0))
-                        .h(px(48.0))
+                        .h(px(52.0))
                         .px(px(S3))
                         .border_b_1()
                         .border_color(line())
@@ -141,7 +142,7 @@ impl Inbox {
                                     this.company.right_panel = RightPanel::Decisions;
                                     cx.notify();
                                 }))
-                                .child(text(META, INK_2).child("x")),
+                                .child(text(META, ink2()).child("x")),
                         );
                     let mut side = div()
                         .flex()
@@ -149,7 +150,7 @@ impl Inbox {
                         .flex_none()
                         .w(px(rail_w))
                         .min_h_0()
-                        .bg(c(CHROME))
+                        .bg(c(chrome()))
                         .border_l_1()
                         .border_color(line())
                         .overflow_hidden()
@@ -191,20 +192,20 @@ impl Inbox {
                         .relative()
                         .size_full()
                         .child(crate::office3d::spike::view())
-                        .child(text(META, INK_2).absolute().top(px(S3)).left(px(S4)).child(crate::office3d::spike::line()))
+                        .child(text(META, ink2()).absolute().top(px(S3)).left(px(S4)).child(crate::office3d::spike::line()))
                         .into_any_element(),
                     _ if crate::office3d::view::demo_wanted() => div()
                         .relative()
                         .size_full()
                         .child(crate::office3d::view::demo())
-                        .child(text(META, INK_2).absolute().top(px(S3)).left(px(S4)).child(crate::office3d::view::line()))
+                        .child(text(META, ink2()).absolute().top(px(S3)).left(px(S4)).child(crate::office3d::view::line()))
                         .into_any_element(),
                     Some(m) if office3d => self.co_office3d(m, window, cx),
                     Some(m) => self.co_floors(m, cx),
-                    None => text(BODY, INK_2).p(px(S4)).child(snap.note.clone().unwrap_or_else(|| words::STARTING.into())).into_any_element(),
+                    None => text(BODY, ink2()).p(px(S4)).child(snap.note.clone().unwrap_or_else(|| words::STARTING.into())).into_any_element(),
                 };
                 let job_box = self.co_job_box(snap.model.as_ref(), compact, cx);
-                let panel = || div().flex().flex_col().min_h_0().my(px(S3)).rounded(px(R_PANEL)).bg(c(PANEL)).shadow(vec![ring(line())]).overflow_hidden();
+                let panel = || div().flex().flex_col().min_h_0().my(px(S3)).rounded(px(R_PANEL)).bg(c(panel())).shadow(vec![ring(line())]).overflow_hidden();
                 let mut stage = panel().relative().flex_1().min_w_0().ml(px(12.0)).child(div().flex_1().min_h_0().child(floors));
                 let mut side = panel().flex_none().w(px(rail_w)).mx(px(16.0));
                 let rail = self.co_rail(&snap, compact, cx).p(px(S4)).flex_1().min_h_0();
@@ -218,7 +219,7 @@ impl Inbox {
                     side = side.child(rail.overflow_hidden());
                     if let Some(b) = job_box {
                         let w = (size.width.as_f32() * 0.32).clamp(300.0, 460.0);
-                        let card = div().w(px(w)).p(px(S4)).rounded(px(R_CARD)).bg(c(RAISED)).shadow(vec![ring(line()), lift()]).child(b);
+                        let card = div().w(px(w)).p(px(S4)).rounded(px(R_CARD)).bg(c(raised())).shadow(vec![ring(line()), lift()]).child(b);
                         if office3d {
                             crate::office3d::view::set_clear(((S4 + w) * JOB_BOX_SHARE) as f64);
                             stage = stage.child(div().absolute().left(px(S4)).bottom(px(S4)).occlude().child(card));
@@ -247,8 +248,8 @@ impl Inbox {
             .size_full()
             .flex()
             .flex_col()
-            .bg(c(GROUND))
-            .text_color(c(INK))
+            .bg(c(ground()))
+            .text_color(c(ink()))
             .font_family("Geist")
             .on_mouse_down(
                 MouseButton::Left,
@@ -280,16 +281,17 @@ impl Inbox {
                 .gap(px(S1))
                 .ml(px(S3))
                 .child(back)
-                .child(text(ROW, INK_3).child("\u{203a}"))
-                .child(text(ROW, INK).font_weight(FontWeight::SEMIBOLD).child(seat.spec.name.clone()))
+                .child(text(ROW, ink3()).child("\u{203a}"))
+                .child(text(ROW, ink()).font_weight(FontWeight::SEMIBOLD).child(seat.spec.name.clone()))
                 .into_any_element(),
         )
     }
 
-    /// Minimal Grok-style top bar: sidebar toggle + project title | clean centered tabs | Decisions toggle.
+    /// Minimal Grok-style top bar: sidebar toggle + project title | clean centered tabs | Theme + Details.
     fn co_bar(&self, needs: usize, at_floor: Option<String>, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let active_tab = self.company.page_tab;
         let sidebar_hidden = self.company.sidebar_hidden;
+        let dark = is_dark();
         let right_on = self.company.right_open || needs > 0 || !matches!(self.company.right_panel, RightPanel::Decisions);
         let tab_pill = |id: &'static str, label: &'static str, target: TeamTab| {
             let on = active_tab == target;
@@ -304,9 +306,9 @@ impl Inbox {
                 .rounded_full()
                 .text_size(px(12.5))
                 .font_weight(if on { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
-                .text_color(c(if on { INK } else { INK_3 }))
+                .text_color(c(if on { ink() } else { ink3() }))
                 .when(on, |d| d.bg(white_at(0.11)))
-                .when(!on, |d| d.hover(|h| h.bg(white_at(0.05)).text_color(c(INK_2))))
+                .when(!on, |d| d.hover(|h| h.bg(white_at(0.05)).text_color(c(ink2()))))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.company.page_tab = target;
                     cx.notify();
@@ -328,7 +330,7 @@ impl Inbox {
             .h(px(44.0))
             .pl(px(12.0))
             .pr(px(4.0))
-            .bg(c(CHROME))
+            .bg(c(chrome()))
             .border_b_1()
             .border_color(line())
             .window_control_area(WindowControlArea::Drag)
@@ -356,7 +358,7 @@ impl Inbox {
                                     this.company.sidebar_hidden = !this.company.sidebar_hidden;
                                     cx.notify();
                                 }))
-                                .child(text(META, INK_2).child(if sidebar_hidden { ">>" } else { "<<" })),
+                                .child(text(META, ink2()).child(if sidebar_hidden { ">>" } else { "<<" })),
                         )
                     })
                     .child(match at_floor {
@@ -372,20 +374,20 @@ impl Inbox {
                                     .cursor_pointer()
                                     .text_size(px(14.0))
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(c(INK_2))
-                                    .hover(|d| d.text_color(c(INK)))
+                                    .text_color(c(ink2()))
+                                    .hover(|d| d.text_color(c(ink())))
                                     .tooltip(tip("Back to the building (Esc)"))
                                     .on_click(cx.listener(|this, _, _, cx| this.co_level(crate::office3d::layout::Level::Building, cx)))
                                     .child(words::COMPANY),
                             )
-                            .child(div().flex_none().px(px(6.0)).text_color(c(INK_3)).child("\u{203a}"))
-                            .child(text(ROW, INK).truncate().child(name)),
+                            .child(div().flex_none().px(px(6.0)).text_color(c(ink3())).child("\u{203a}"))
+                            .child(text(ROW, ink()).truncate().child(name)),
                         None => div()
                             .flex()
                             .items_center()
                             .gap(px(6.0))
                             .min_w_0()
-                            .child(text(ROW, INK).font_weight(FontWeight::SEMIBOLD).truncate().child(proj_label)),
+                            .child(text(ROW, ink()).font_weight(FontWeight::SEMIBOLD).truncate().child(proj_label)),
                     }),
             )
             .child(
@@ -401,11 +403,28 @@ impl Inbox {
                             .gap(px(2.0))
                             .p(px(2.0))
                             .rounded_full()
-                            .bg(white_at(0.05))
+                            .bg(white_at(0.06))
                             .child(tab_pill("co-tab-ws", "Chat", TeamTab::Workspace))
                             .child(tab_pill("co-tab-studio", "Team", TeamTab::Studio))
                             .child(tab_pill("co-tab-brain", "Brain", TeamTab::Brain))
                             .child(tab_pill("co-tab-3d", "3D", TeamTab::Office3d)),
+                    )
+                    .child(
+                        div()
+                            .id("co-toggle-theme")
+                            .occlude()
+                            .cursor_pointer()
+                            .flex()
+                            .items_center()
+                            .gap(px(5.0))
+                            .h(px(28.0))
+                            .px(px(10.0))
+                            .rounded_full()
+                            .bg(white_at(0.06))
+                            .hover(|h| h.bg(white_at(0.12)))
+                            .tooltip(tip(if dark { "Switch to Grok Bot Light Mode" } else { "Switch to Grok Bot Dark Mode" }))
+                            .on_click(cx.listener(|this, _, _, cx| this.co_toggle_dark_mode(cx)))
+                            .child(text(META, ink2()).child(if dark { "Dark" } else { "Light" })),
                     )
                     .when(active_tab == TeamTab::Workspace, |d| {
                         d.child(
@@ -420,13 +439,13 @@ impl Inbox {
                                 .px(px(11.0))
                                 .rounded_full()
                                 .bg(if needs > 0 {
-                                    c(HONEY).opacity(0.16)
+                                    c(honey()).opacity(0.16)
                                 } else if right_on {
-                                    white_at(0.10)
+                                    white_at(0.11)
                                 } else {
-                                    white_at(0.05)
+                                    white_at(0.06)
                                 })
-                                .hover(|h| h.bg(white_at(0.11)))
+                                .hover(|h| h.bg(white_at(0.12)))
                                 .tooltip(tip("Toggle Info & Decisions pane"))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.company.right_open = !this.company.right_open;
@@ -435,11 +454,11 @@ impl Inbox {
                                     }
                                     cx.notify();
                                 }))
-                                .when(needs > 0, |pill| pill.child(div().size(px(6.5)).rounded_full().bg(c(HONEY))))
-                                .child(text(META, if needs > 0 { HONEY } else { INK_2 }).child(if needs > 0 { format!("{needs} pending") } else { "Details".into() })),
+                                .when(needs > 0, |pill| pill.child(div().size(px(6.5)).rounded_full().bg(c(honey()))))
+                                .child(text(META, if needs > 0 { honey() } else { ink2() }).child(if needs > 0 { format!("{needs} pending") } else { "Details".into() })),
                         )
                     }),
             )
-            .child(div().absolute().top_0().right_0().child(chrome::window_buttons_light()))
+            .child(div().absolute().top_0().right_0().child(if dark { chrome::window_buttons() } else { chrome::window_buttons_light() }))
     }
 }

@@ -188,7 +188,7 @@ impl Inbox {
             .ml(px(S4))
             .p(px(S3))
             .rounded(px(R_PANEL))
-            .bg(c(PANEL))
+            .bg(c(panel()))
             .shadow(vec![ring(line())])
             .flex()
             .flex_col()
@@ -199,7 +199,7 @@ impl Inbox {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .child(text(TITLE, INK).child("Role Packs"))
+                    .child(text(TITLE, ink()).child("Role Packs"))
                     .child(button("co-new-role", "+ New", Btn::Primary, true, false).on_click(cx.listener(|this, _, window, cx| this.studio_new_role(window, cx)))),
             );
         for r in &roles {
@@ -212,11 +212,11 @@ impl Inbox {
                     .py(px(8.0))
                     .rounded(px(10.0))
                     .cursor_pointer()
-                    .when(active, |d| d.bg(c(RAISED)).shadow(vec![ring(line())]))
-                    .when(!active, |d| d.hover(|h| h.bg(white_at(0.04))))
+                    .when(active, |d| d.bg(c(raised())).shadow(vec![ring(line())]))
+                    .when(!active, |d| d.hover(|h| h.bg(white_at(0.05))))
                     .on_click(cx.listener(move |this, _, window, cx| this.studio_load_role(&role_clone, window, cx)))
-                    .child(text(ROW, INK).child(r.title.clone()))
-                    .child(text(META, INK_3).child(format!("{} · {}", r.department, r.cli))),
+                    .child(text(ROW, ink()).child(r.title.clone()))
+                    .child(text(META, ink3()).child(format!("{} · {}", r.department, r.cli))),
             );
         }
 
@@ -251,7 +251,7 @@ impl Inbox {
             .mx(px(S4))
             .p(px(S4))
             .rounded(px(R_PANEL))
-            .bg(c(PANEL))
+            .bg(c(panel()))
             .shadow(vec![ring(line())])
             .overflow_y_scroll()
             .flex()
@@ -262,18 +262,18 @@ impl Inbox {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .child(text(PAGE, INK).child(if creating { "Create Specialist Role" } else { "Edit Role Pack" }))
+                    .child(text(PAGE, ink()).child(if creating { "Create Specialist Role" } else { "Edit Role Pack" }))
                     .child(button("co-save-role", "Save Role Pack", Btn::Primary, false, false).on_click(cx.listener(move |this, _, _, cx| this.studio_save(&roles_for_save, cx)))),
             )
-            .children(status.map(|s| div().px(px(S3)).py(px(S2)).rounded(px(R_CONTROL)).bg(c(WORK).opacity(0.14)).child(text(BODY, WORK).child(s))))
-            .children(error.map(|e| div().px(px(S3)).py(px(S2)).rounded(px(R_CONTROL)).bg(danger_soft()).child(text(BODY, DANGER).child(e))))
+            .children(status.map(|s| div().px(px(S3)).py(px(S2)).rounded(px(R_CONTROL)).bg(c(work()).opacity(0.14)).child(text(BODY, work()).child(s))))
+            .children(error.map(|e| div().px(px(S3)).py(px(S2)).rounded(px(R_CONTROL)).bg(danger_soft()).child(text(BODY, danger()).child(e))))
             .child(
                 div()
                     .flex()
                     .gap(px(S3))
-                    .child(div().flex_1().flex().flex_col().gap(px(S1)).child(text(META, INK_3).child("Role ID")).child(field().px(px(S2)).child(Input::new(&id_in).appearance(false).with_size(px(13.0 / 0.875)))))
-                    .child(div().flex_1().flex().flex_col().gap(px(S1)).child(text(META, INK_3).child("Title")).child(field().px(px(S2)).child(Input::new(&title_in).appearance(false).with_size(px(13.0 / 0.875)))))
-                    .child(div().flex_1().flex().flex_col().gap(px(S1)).child(text(META, INK_3).child("Department")).child(field().px(px(S2)).child(Input::new(&dept_in).appearance(false).with_size(px(13.0 / 0.875))))),
+                    .child(div().flex_1().flex().flex_col().gap(px(S1)).child(text(META, ink3()).child("Role ID")).child(field().px(px(S2)).child(Input::new(&id_in).appearance(false).with_size(px(13.0 / 0.875)))))
+                    .child(div().flex_1().flex().flex_col().gap(px(S1)).child(text(META, ink3()).child("Title")).child(field().px(px(S2)).child(Input::new(&title_in).appearance(false).with_size(px(13.0 / 0.875)))))
+                    .child(div().flex_1().flex().flex_col().gap(px(S1)).child(text(META, ink3()).child("Department")).child(field().px(px(S2)).child(Input::new(&dept_in).appearance(false).with_size(px(13.0 / 0.875))))),
             )
             .child(
                 div()
@@ -285,7 +285,7 @@ impl Inbox {
                             .flex()
                             .items_center()
                             .justify_between()
-                            .child(text(META, INK_3).child("AI Engine"))
+                            .child(text(META, ink3()).child("AI Engine"))
                             .child(button("co-st-apply-all", "Apply to all roles", Btn::Secondary, true, false).on_click(cx.listener({
                                 let apply_cli = cli_now.clone();
                                 move |this, _, _, cx| this.co_set_team_ai(&apply_cli, cx)
@@ -307,8 +307,8 @@ impl Inbox {
                             .rounded_full()
                             .text_size(px(12.0))
                             .font_weight(if on { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
-                            .when(on, |d| d.bg(c(HONEY).opacity(0.22)).text_color(c(INK)).shadow(vec![ring(c(HONEY).opacity(0.6))]))
-                            .when(!on, |d| d.bg(white_at(0.05)).text_color(c(INK_2)).hover(|h| h.bg(white_at(0.1)).text_color(c(INK))))
+                            .when(on, |d| d.bg(c(honey()).opacity(0.22)).text_color(c(ink())).shadow(vec![ring(c(honey()).opacity(0.6))]))
+                            .when(!on, |d| d.bg(white_at(0.05)).text_color(c(ink2())).hover(|h| h.bg(white_at(0.1)).text_color(c(ink()))))
                             .when(!installed && !on, |d| d.opacity(0.45))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 if let Some(st) = &mut this.company.studio {
@@ -325,7 +325,7 @@ impl Inbox {
                     .flex()
                     .flex_col()
                     .gap(px(S1))
-                    .child(text(META, INK_3).child("Specialist MCP Servers (attached alongside bytehive)"))
+                    .child(text(META, ink3()).child("Specialist MCP Servers (attached alongside bytehive)"))
                     .child(field().px(px(S2)).child(Input::new(&mcp_in).appearance(false).with_size(px(13.0 / 0.875))))
                     .children(mcp_chips),
             )
@@ -334,7 +334,7 @@ impl Inbox {
                     .flex()
                     .flex_col()
                     .gap(px(S1))
-                    .child(text(META, INK_3).child("Writable Path Scope (comma-separated globs)"))
+                    .child(text(META, ink3()).child("Writable Path Scope (comma-separated globs)"))
                     .child(field().px(px(S2)).child(Input::new(&paths_in).appearance(false).with_size(px(13.0 / 0.875)))),
             )
             .child(
@@ -342,7 +342,7 @@ impl Inbox {
                     .flex()
                     .flex_col()
                     .gap(px(S1))
-                    .child(text(META, INK_3).child("Role SOP & Instructions (prompt.md)"))
+                    .child(text(META, ink3()).child("Role SOP & Instructions (prompt.md)"))
                     .child(field().child(Textarea::new(&prompt_in).appearance(false).with_size(px(13.0 / 0.875)))),
             )
             .child(
@@ -350,7 +350,7 @@ impl Inbox {
                     .flex()
                     .flex_col()
                     .gap(px(S1))
-                    .child(text(META, INK_3).child("Role Domain Memory (memory.md)"))
+                    .child(text(META, ink3()).child("Role Domain Memory (memory.md)"))
                     .child(field().child(Textarea::new(&mem_in).appearance(false).with_size(px(13.0 / 0.875)))),
             );
 
