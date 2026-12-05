@@ -16,7 +16,7 @@ impl Inbox {
         self.co_sync_theme(cx);
         self.co_ensure_projects();
         if self.company.ask.is_none() {
-            let ask = cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 8).submit_on_enter(true));
+            let ask = cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 10).submit_on_enter(true));
             let sub = cx.subscribe_in(&ask, window, |this, _, event: &InputEvent, window, cx| match event {
                 InputEvent::PressEnter { secondary: false, shift: false } => this.co_submit_composer(window, cx),
                 InputEvent::Change => cx.notify(),

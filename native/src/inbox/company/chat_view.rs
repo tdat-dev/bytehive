@@ -19,9 +19,36 @@ use crate::company::types::{FOUNDER_ID, Rank};
 
 use super::look::*;
 use super::model::{OfficeModel, OfficePerson, OfficeState};
-use super::state::{CenterView, ComposerMode, RightPanel};
+use super::state::{CenterView, ComposerMode, ComposerPopup, MAX_STAGED_ATTACHMENTS, RightPanel, extract_trigger_query};
 use super::workspace::{ai_label, channel_slug};
 use super::*;
+
+struct SlashCommandSpec {
+    cmd: &'static str,
+    badge: &'static str,
+    desc: &'static str,
+}
+
+const SLASH_COMMANDS: [SlashCommandSpec; 10] = [
+    SlashCommandSpec { cmd: "mission", badge: "MODE", desc: "Switch to Mission Plan mode (CEO multi-stage delegation)" },
+    SlashCommandSpec { cmd: "hire", badge: "TEAM", desc: "Ask CEO to hire & save a new specialist role" },
+    SlashCommandSpec { cmd: "review", badge: "QA", desc: "Review current changes, edge cases & test coverage" },
+    SlashCommandSpec { cmd: "plan", badge: "SPEC", desc: "Ask CEO for a step-by-step architecture plan first" },
+    SlashCommandSpec { cmd: "fix", badge: "BUG", desc: "Diagnose root cause, patch cleanly & add regression test" },
+    SlashCommandSpec { cmd: "research", badge: "DOCS", desc: "Deep codebase/web research & compare options" },
+    SlashCommandSpec { cmd: "solo", badge: "MODE", desc: "Switch to 1 AI quick standalone agent mode" },
+    SlashCommandSpec { cmd: "brain", badge: "CTX", desc: "Open this project's shared Team Brain editor" },
+    SlashCommandSpec { cmd: "pin", badge: "PIN", desc: "Cycle lossless Key Point pin (Decision / Rule / Question)" },
+    SlashCommandSpec { cmd: "clear", badge: "RESET", desc: "Clear composer draft, attachments, quote & tags" },
+];
+
+const COMPOSER_STYLE_TAGS: [&str; 5] = [
+    "Deep think",
+    "Concise",
+    "Write tests",
+    "Step-by-step",
+    "Vietnamese",
+];
 
 fn format_msg_time(ts_ms: u64) -> String {
     if ts_ms == 0 {
@@ -254,12 +281,26 @@ impl Inbox {
         // Owner bubble: right-aligned Grok Bot bubble
         if is_owner {
             let bubble_fill = dm_partner.map(|p| bot_tint_for(&p.name)).unwrap_or_else(user_bubble);
+            let rid_rep = room_id.to_string();
+            let rep_text = msg.text.clone();
             let mut footer = div()
                 .flex()
                 .items_center()
                 .justify_end()
                 .gap(px(8.0))
-                .pr(px(4.0));
+                .pr(px(4.0))
+                .child(
+                    div()
+                        .id(SharedString::from(format!("co-rep-o-{rid_rep}-{seq}")))
+                        .cursor_pointer()
+                        .px(px(5.0))
+                        .py(px(1.0))
+                        .rounded(px(5.0))
+                        .hover(|h| h.bg(white_at(0.06)))
+                        .tooltip(tip("Quote & reply to this message"))
+                        .on_click(cx.listener(move |this, _, window, cx| this.co_set_reply(&rid_rep, seq, "You", &rep_text, window, cx)))
+                        .child(text(META, ink3()).child("Reply")),
+                );
             if let Some(pid) = &msg.pin_id {
                 footer = footer.child(text(META, work()).child(format!("Pinned {pid}")));
             } else {
@@ -380,7 +421,26 @@ impl Inbox {
             );
         }
 
-        let mut actions = div().flex().items_center().gap(px(6.0)).pl(px(4.0));
+        let rid_rep = room_id.to_string();
+        let rep_author = display_name.clone();
+        let rep_text = msg.text.clone();
+        let mut actions = div()
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .pl(px(4.0))
+            .child(
+                div()
+                    .id(SharedString::from(format!("co-rep-a-{rid_rep}-{seq}")))
+                    .cursor_pointer()
+                    .px(px(6.0))
+                    .py(px(1.0))
+                    .rounded_full()
+                    .hover(|h| h.bg(white_at(0.08)))
+                    .tooltip(tip(format!("Quote & reply to {rep_author}")))
+                    .on_click(cx.listener(move |this, _, window, cx| this.co_set_reply(&rid_rep, seq, &rep_author, &rep_text, window, cx)))
+                    .child(text(META, ink3()).child("Reply")),
+            );
         if can_dm {
             let dm_target = msg.from_id.clone();
             let dm_name = display_name.clone();
@@ -433,7 +493,7 @@ impl Inbox {
                     .child(avatar_el)
                     .child(bubble),
             )
-            .when(can_dm || !already_pinned, |d| d.child(div().pl(px(38.0)).child(actions)))
+            .child(div().pl(px(38.0)).child(actions))
     }
 
     /// Grok Bot (`sand-message-typing`) iMessage-style 3-dot bouncing typing bubble.
@@ -635,7 +695,12 @@ impl Inbox {
             .into_any_element()
     }
 
-    /// Unified Chat Composer with @mention quick chips, lossless Pin toggle, and Chat / Mission / 1 Agent modes.
+    /// Grok Bot-grade Rich Chat Composer:
+    /// - Live `@` Mention autocomplete popover & `/` Slash Commands/Skills menu
+    /// - Tools / Response Style directives & MCP context popover
+    /// - Native multi-file `+` Attach tray (up to 6 staged files with extension badges & sizes)
+    /// - Inline "In reply to ..." quote banner with cancel button
+    /// - Smart Send (`↑`) / Stop (`■`) CTA, live draft metadata, Pin toggle & Mode switcher
     pub(super) fn co_chat_composer(&self, m: &OfficeModel, compact: bool, cx: &mut Context<Self>) -> Option<Div> {
         let ask = self.company.ask.as_ref()?;
         let mode = self.company.composer_mode;
@@ -652,8 +717,36 @@ impl Inbox {
             m.founder.as_ref().map(|f| f.cli.clone()).unwrap_or_else(|| self.co_preferred_cli())
         };
 
+        let raw_draft = ask.read(cx).value().to_string();
+        let typed = raw_draft.trim().to_string();
+        let staged = &self.company.staged_files;
+        let tags = &self.company.composer_tags;
+        let has_payload = !typed.is_empty() || !staged.is_empty();
+        let has_any_draft = has_payload || self.company.reply_to.is_some() || !tags.is_empty() || self.company.pin_next.is_some();
+
+        // Live trigger detection while typing `@query` or `/query`
+        let live_mention = extract_trigger_query(&raw_draft, '@').map(|(_, q)| q.to_ascii_lowercase());
+        let live_slash = if live_mention.is_none() {
+            extract_trigger_query(&raw_draft, '/').map(|(_, q)| q.to_ascii_lowercase())
+        } else {
+            None
+        };
+
         let cmp_picker_open = self.company.ai_picker.as_deref() == Some("composer");
-        let popover = cmp_picker_open.then(|| {
+        let active_popup = if cmp_picker_open {
+            None
+        } else if let Some(explicit) = self.company.composer_popup {
+            Some(explicit)
+        } else if live_mention.is_some() {
+            Some(ComposerPopup::Mention)
+        } else if live_slash.is_some() {
+            Some(ComposerPopup::Slash)
+        } else {
+            None
+        };
+
+        // 1. Floating Popover Shelf directly above the composer pill (AI Engine / @Mention / /Slash / Tools)
+        let ai_popover = cmp_picker_open.then(|| {
             if mode == ComposerMode::Solo {
                 self.co_ai_popover(
                     "co-cmp-pop",
@@ -674,7 +767,454 @@ impl Inbox {
             }
         });
 
-        // Subtle @mention chips inside Grok composer (only when specialists exist or in group chat)
+        let floating_menu: Option<Div> = match active_popup {
+            Some(ComposerPopup::Mention) => {
+                let q = live_mention.as_deref().unwrap_or("");
+                let mut rows = div().flex().flex_col().gap(px(2.0));
+                let mut matched = 0usize;
+                for p in m.everyone() {
+                    let is_ceo = p.rank == Rank::Founder;
+                    let name = if is_ceo { "CEO".to_string() } else { p.name.clone() };
+                    let role = if is_ceo { "Team Lead".to_string() } else { p.title.clone() };
+                    if !q.is_empty() && !name.to_ascii_lowercase().contains(q) && !role.to_ascii_lowercase().contains(q) {
+                        continue;
+                    }
+                    matched += 1;
+                    let insert_name = name.clone();
+                    rows = rows.child(
+                        div()
+                            .id(SharedString::from(format!("co-mmenu-{}", p.id)))
+                            .cursor_pointer()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(10.0))
+                            .px(px(10.0))
+                            .py(px(6.0))
+                            .rounded(px(10.0))
+                            .hover(|h| h.bg(white_at(0.08)))
+                            .on_click(cx.listener(move |this, _, window, cx| this.co_insert_mention(&insert_name, window, cx)))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(9.0))
+                                    .min_w_0()
+                                    .child(self.co_avatar(&name, &p.shirt, &p.cli, is_ceo, 26.0))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(6.0))
+                                            .min_w_0()
+                                            .child(text(ROW, ink()).child(format!("@{name}")))
+                                            .child(text(META, ink3()).truncate().child(role)),
+                                    ),
+                            )
+                            .child(text(META, ink3()).child(ai_label(&p.cli))),
+                    );
+                }
+                if q.is_empty() || "team".contains(q) || "all".contains(q) {
+                    matched += 1;
+                    rows = rows.child(
+                        div()
+                            .id("co-mmenu-team")
+                            .cursor_pointer()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(10.0))
+                            .px(px(10.0))
+                            .py(px(6.0))
+                            .rounded(px(10.0))
+                            .hover(|h| h.bg(white_at(0.08)))
+                            .on_click(cx.listener(|this, _, window, cx| this.co_insert_mention("team", window, cx)))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(9.0))
+                                    .child(
+                                        div()
+                                            .size(px(26.0))
+                                            .rounded_full()
+                                            .bg(c(work()).opacity(0.18))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .child(text(META, work()).font_weight(FontWeight::SEMIBOLD).child("#")),
+                                    )
+                                    .child(text(ROW, ink()).child("@team"))
+                                    .child(text(META, ink3()).child("Notify all specialists on this project")),
+                            ),
+                    );
+                }
+                if matched == 0 {
+                    None
+                } else {
+                    Some(
+                        card()
+                            .p(px(8.0))
+                            .bg(c(raised()))
+                            .shadow(vec![ring(line_control()), lift()])
+                            .gap(px(4.0))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .px(px(6.0))
+                                    .pb(px(2.0))
+                                    .child(text(META, ink3()).font_weight(FontWeight::SEMIBOLD).child("MENTION TEAMMATE"))
+                                    .child(
+                                        div()
+                                            .id("co-mmenu-close")
+                                            .cursor_pointer()
+                                            .px(px(5.0))
+                                            .rounded(px(6.0))
+                                            .hover(|h| h.bg(white_at(0.08)))
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.company.composer_popup = None;
+                                                cx.notify();
+                                            }))
+                                            .child(text(META, ink3()).child("Esc")),
+                                    ),
+                            )
+                            .child(div().id("co-mmenu-scroll").max_h(px(230.0)).overflow_y_scroll().child(rows)),
+                    )
+                }
+            }
+            Some(ComposerPopup::Slash) => {
+                let q = live_slash.as_deref().unwrap_or("");
+                let mut rows = div().flex().flex_col().gap(px(2.0));
+                let mut matched = 0usize;
+                for spec in &SLASH_COMMANDS {
+                    if !q.is_empty() && !spec.cmd.contains(q) && !spec.desc.to_ascii_lowercase().contains(q) {
+                        continue;
+                    }
+                    matched += 1;
+                    let cmd = spec.cmd;
+                    rows = rows.child(
+                        div()
+                            .id(SharedString::from(format!("co-slash-{cmd}")))
+                            .cursor_pointer()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(10.0))
+                            .px(px(10.0))
+                            .py(px(6.0))
+                            .rounded(px(10.0))
+                            .hover(|h| h.bg(white_at(0.08)))
+                            .on_click(cx.listener(move |this, _, window, cx| this.co_apply_slash_command(cmd, window, cx)))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.0))
+                                    .min_w_0()
+                                    .child(
+                                        div()
+                                            .flex_none()
+                                            .px(px(7.0))
+                                            .py(px(2.0))
+                                            .rounded(px(6.0))
+                                            .bg(white_at(0.08))
+                                            .font_family("Geist Mono")
+                                            .child(text(META, ink()).font_weight(FontWeight::SEMIBOLD).child(format!("/{cmd}"))),
+                                    )
+                                    .child(text(META, ink2()).truncate().child(spec.desc)),
+                            )
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .px(px(6.0))
+                                    .py(px(1.0))
+                                    .rounded_full()
+                                    .bg(white_at(0.05))
+                                    .child(text(META, ink3()).child(spec.badge)),
+                            ),
+                    );
+                }
+                if matched == 0 {
+                    None
+                } else {
+                    Some(
+                        card()
+                            .p(px(8.0))
+                            .bg(c(raised()))
+                            .shadow(vec![ring(line_control()), lift()])
+                            .gap(px(4.0))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .px(px(6.0))
+                                    .pb(px(2.0))
+                                    .child(text(META, ink3()).font_weight(FontWeight::SEMIBOLD).child("COMMANDS & SKILLS"))
+                                    .child(
+                                        div()
+                                            .id("co-smenu-close")
+                                            .cursor_pointer()
+                                            .px(px(5.0))
+                                            .rounded(px(6.0))
+                                            .hover(|h| h.bg(white_at(0.08)))
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.company.composer_popup = None;
+                                                cx.notify();
+                                            }))
+                                            .child(text(META, ink3()).child("Esc")),
+                                    ),
+                            )
+                            .child(div().id("co-smenu-scroll").max_h(px(250.0)).overflow_y_scroll().child(rows)),
+                    )
+                }
+            }
+            Some(ComposerPopup::Tools) => {
+                let mut style_chips = div().flex().flex_wrap().gap(px(6.0));
+                for label in &COMPOSER_STYLE_TAGS {
+                    let on = tags.iter().any(|t| t == label);
+                    let tag_val = *label;
+                    style_chips = style_chips.child(
+                        div()
+                            .id(SharedString::from(format!("co-tag-{tag_val}")))
+                            .cursor_pointer()
+                            .h(px(26.0))
+                            .px(px(10.0))
+                            .rounded_full()
+                            .flex()
+                            .items_center()
+                            .gap(px(5.0))
+                            .when(on, |d| d.bg(c(review()).opacity(0.2)).shadow(vec![ring(c(review()).opacity(0.55))]))
+                            .when(!on, |d| d.bg(white_at(0.06)).hover(|h| h.bg(white_at(0.11))))
+                            .on_click(cx.listener(move |this, _, _, cx| this.co_toggle_composer_tag(tag_val, cx)))
+                            .child(text(META, if on { review() } else { ink2() }).child(if on { format!("✓ {tag_val}") } else { tag_val.to_string() })),
+                    );
+                }
+
+                let mut quick_ctx = div().flex().flex_wrap().gap(px(6.0)).child(
+                    button("co-tool-attach", "+ Attach Files", Btn::Secondary, true, false)
+                        .on_click(cx.listener(|this, _, window, cx| this.co_attach_files(window, cx))),
+                )
+                .child(
+                    button("co-tool-brain", "Open Team Brain", Btn::Secondary, true, false)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.company.composer_popup = None;
+                            this.company.page_tab = super::state::TeamTab::Brain;
+                            cx.notify();
+                        })),
+                );
+                let mcps: &[String] = self
+                    .company
+                    .host_mcps_cache
+                    .as_deref()
+                    .or_else(|| self.company.studio.as_ref().map(|s| s.host_mcps.as_slice()))
+                    .unwrap_or(&[]);
+                for mcp in mcps.iter().take(6) {
+                    let tag_name = format!("MCP: {mcp}");
+                    let on = tags.iter().any(|t| t == &tag_name);
+                    let tag_click = tag_name.clone();
+                    quick_ctx = quick_ctx.child(
+                        div()
+                            .id(SharedString::from(format!("co-tool-mcp-{mcp}")))
+                            .cursor_pointer()
+                            .h(px(26.0))
+                            .px(px(10.0))
+                            .rounded_full()
+                            .flex()
+                            .items_center()
+                            .when(on, |d| d.bg(c(work()).opacity(0.2)).shadow(vec![ring(c(work()).opacity(0.5))]))
+                            .when(!on, |d| d.bg(white_at(0.06)).hover(|h| h.bg(white_at(0.11))))
+                            .on_click(cx.listener(move |this, _, _, cx| this.co_toggle_composer_tag(&tag_click, cx)))
+                            .child(text(META, if on { work() } else { ink2() }).child(tag_name)),
+                    );
+                }
+
+                Some(
+                    card()
+                        .p(px(10.0))
+                        .bg(c(raised()))
+                        .shadow(vec![ring(line_control()), lift()])
+                        .gap(px(8.0))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .child(text(META, ink3()).font_weight(FontWeight::SEMIBOLD).child("TOOLS & RESPONSE STYLE"))
+                                .child(
+                                    div()
+                                        .id("co-tools-close")
+                                        .cursor_pointer()
+                                        .px(px(5.0))
+                                        .rounded(px(6.0))
+                                        .hover(|h| h.bg(white_at(0.08)))
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.company.composer_popup = None;
+                                            cx.notify();
+                                        }))
+                                        .child(text(META, ink3()).child("Esc")),
+                                ),
+                        )
+                        .child(style_chips)
+                        .child(
+                            div()
+                                .pt(px(6.0))
+                                .border_t_1()
+                                .border_color(line())
+                                .flex()
+                                .flex_col()
+                                .gap(px(5.0))
+                                .child(text(META, ink3()).child("Context & Attachments"))
+                                .child(quick_ctx),
+                        ),
+                )
+            }
+            None => None,
+        };
+
+        // 2. Inline Reply Banner ("In reply to ...")
+        let reply_banner = self.company.reply_to.as_ref().map(|r| {
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(8.0))
+                .px(px(10.0))
+                .py(px(6.0))
+                .rounded(px(10.0))
+                .bg(white_at(0.05))
+                .border_l_2()
+                .border_color(c(review()))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(1.0))
+                        .child(text(META, review()).font_weight(FontWeight::MEDIUM).child(format!("In reply to {} (#{})", r.author, r.seq)))
+                        .child(text(META, ink2()).truncate().child(r.excerpt.clone())),
+                )
+                .child(
+                    div()
+                        .id("co-reply-clear")
+                        .cursor_pointer()
+                        .size(px(22.0))
+                        .rounded_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .hover(|h| h.bg(white_at(0.10)))
+                        .tooltip(tip("Cancel reply (Esc)"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.company.reply_to = None;
+                            cx.notify();
+                        }))
+                        .child(text(META, ink3()).child("x")),
+                )
+        });
+
+        // 3. Staged File Attachment Cards Tray
+        let attachment_tray = (!staged.is_empty()).then(|| {
+            let mut row = div().flex().flex_wrap().items_center().gap(px(6.0));
+            for (idx, att) in staged.iter().enumerate() {
+                let badge_color = match att.ext.as_str() {
+                    "PNG" | "JPG" | "JPEG" | "WEBP" | "GIF" | "SVG" => work(),
+                    "RS" | "TS" | "TSX" | "JS" | "PY" | "GO" => review(),
+                    "MD" | "TXT" | "PDF" | "JSON" | "TOML" => honey(),
+                    _ => ink2(),
+                };
+                row = row.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(7.0))
+                        .pl(px(6.0))
+                        .pr(px(5.0))
+                        .py(px(4.0))
+                        .rounded(px(10.0))
+                        .bg(c(panel()))
+                        .shadow(vec![ring(line())])
+                        .child(
+                            div()
+                                .px(px(5.0))
+                                .py(px(2.0))
+                                .rounded(px(6.0))
+                                .bg(c(badge_color).opacity(0.18))
+                                .child(text(META, badge_color).font_weight(FontWeight::SEMIBOLD).child(att.ext.clone())),
+                        )
+                        .child(
+                            div()
+                                .max_w(px(150.0))
+                                .flex()
+                                .flex_col()
+                                .child(text(META, ink()).truncate().child(att.name.clone()))
+                                .child(text(META, ink3()).child(att.size_label.clone())),
+                        )
+                        .child(
+                            div()
+                                .id(SharedString::from(format!("co-att-rm-{idx}")))
+                                .cursor_pointer()
+                                .size(px(20.0))
+                                .rounded_full()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .hover(|h| h.bg(danger_soft()))
+                                .tooltip(tip("Remove attachment"))
+                                .on_click(cx.listener(move |this, _, _, cx| this.co_remove_attachment(idx, cx)))
+                                .child(text(META, ink3()).child("x")),
+                        ),
+                );
+            }
+            if staged.len() < MAX_STAGED_ATTACHMENTS {
+                row = row.child(
+                    div()
+                        .id("co-att-add-more")
+                        .cursor_pointer()
+                        .h(px(30.0))
+                        .px(px(10.0))
+                        .rounded(px(10.0))
+                        .bg(white_at(0.05))
+                        .hover(|h| h.bg(white_at(0.10)))
+                        .flex()
+                        .items_center()
+                        .on_click(cx.listener(|this, _, window, cx| this.co_attach_files(window, cx)))
+                        .child(text(META, ink3()).child(format!("+ Add ({}/{})", staged.len(), MAX_STAGED_ATTACHMENTS))),
+                );
+            }
+            row
+        });
+
+        // 4. Active Directive Chips + Quick @mention Strip
+        let active_tags_row = (!tags.is_empty()).then(|| {
+            let mut row = div().flex().flex_wrap().items_center().gap(px(5.0));
+            for tag in tags {
+                let t_rm = tag.clone();
+                row = row.child(
+                    div()
+                        .id(SharedString::from(format!("co-act-tag-{tag}")))
+                        .cursor_pointer()
+                        .flex()
+                        .items_center()
+                        .gap(px(5.0))
+                        .px(px(8.0))
+                        .py(px(2.0))
+                        .rounded_full()
+                        .bg(c(review()).opacity(0.16))
+                        .shadow(vec![ring(c(review()).opacity(0.42))])
+                        .hover(|h| h.bg(c(review()).opacity(0.24)))
+                        .tooltip(tip("Click to remove style/tool modifier"))
+                        .on_click(cx.listener(move |this, _, _, cx| this.co_toggle_composer_tag(&t_rm, cx)))
+                        .child(text(META, review()).child(tag.clone()))
+                        .child(text(META, review()).child("×")),
+                );
+            }
+            row
+        });
+
         let mut mention_row = div().flex().flex_wrap().items_center().gap(px(4.0));
         let show_mentions = mode == ComposerMode::Chat && active_agent.is_none() && active_floor.is_some_and(|f| !f.people.is_empty());
         if show_mentions {
@@ -742,8 +1282,6 @@ impl Inbox {
                 )
         });
 
-        let typed = ask.read(cx).value().trim().to_string();
-        let primary = !typed.is_empty();
         let error = self.company.box_failure.clone().map(|e| div().px(px(S3)).py(px(S2)).rounded(px(R_CONTROL)).bg(danger_soft()).child(text(META, danger()).child(e)));
 
         let pin_active = self.company.pin_next;
@@ -772,16 +1310,59 @@ impl Inbox {
                 .child(label)
         };
 
+        let tool_btn = |id: &'static str, label: String, active: bool, tip_str: &'static str| {
+            div()
+                .id(id)
+                .cursor_pointer()
+                .h(px(26.0))
+                .px(px(8.0))
+                .rounded_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(if active { c(review()).opacity(0.18) } else { white_at(0.06) })
+                .when(active, |d| d.shadow(vec![ring(c(review()).opacity(0.45))]))
+                .hover(|h| h.bg(white_at(0.12)))
+                .tooltip(tip(tip_str))
+                .child(text(META, if active { review() } else { ink2() }).font_weight(FontWeight::MEDIUM).child(label))
+        };
+
+        // Detect if active room's agent is currently working (enables Grok Bot Stop button when draft is empty)
+        let active_working = match &self.company.center {
+            CenterView::Agent(pid) => m.person(pid).is_some_and(|p| p.state == OfficeState::Working),
+            CenterView::Solo(idx) => self.fleet.seats.get(*idx).is_some_and(|s| super::model::office_state(Some(&s.status(cx))) == OfficeState::Working),
+            _ => m.founder.as_ref().is_some_and(|f| f.state == OfficeState::Working),
+        };
+        let show_stop = active_working && !has_payload;
+
         let send_tip = match mode {
-            ComposerMode::Solo => "Send to 1 AI",
-            ComposerMode::Mission => "Start Mission",
-            ComposerMode::Chat => "Send (Enter)",
+            ComposerMode::Solo => "Send to 1 AI (Enter)",
+            ComposerMode::Mission => "Start Mission Plan (Enter)",
+            ComposerMode::Chat => "Send message (Enter · Shift+Enter newline)",
         };
 
         let (cta_bg, cta_ink) = if let Some(p) = active_agent {
             (bot_tint_for(&p.name), 0xffffff)
         } else {
             (ink(), on_primary())
+        };
+
+        let meta_hint = if !staged.is_empty() && !typed.is_empty() {
+            format!("{} chars · {} files", typed.chars().count(), staged.len())
+        } else if !staged.is_empty() {
+            format!("{} file{}", staged.len(), if staged.len() == 1 { "" } else { "s" })
+        } else if !typed.is_empty() {
+            format!("{} chars", typed.chars().count())
+        } else if mode == ComposerMode::Mission {
+            "Plan mode".into()
+        } else {
+            "Enter ↵".into()
+        };
+
+        let tools_label = if tags.is_empty() {
+            "Tools".to_string()
+        } else {
+            format!("Tools ({})", tags.len())
         };
 
         let bottom_bar = div()
@@ -795,7 +1376,62 @@ impl Inbox {
                     .flex()
                     .flex_wrap()
                     .items_center()
-                    .gap(px(4.0))
+                    .gap(px(5.0))
+                    .child(
+                        div()
+                            .id("co-cmp-attach")
+                            .cursor_pointer()
+                            .size(px(26.0))
+                            .rounded_full()
+                            .bg(if !staged.is_empty() { c(work()).opacity(0.18) } else { white_at(0.06) })
+                            .hover(|h| h.bg(white_at(0.13)))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .tooltip(tip("Attach files or images (up to 6)"))
+                            .on_click(cx.listener(|this, _, window, cx| this.co_attach_files(window, cx)))
+                            .child(text(ROW, if !staged.is_empty() { work() } else { ink2() }).child("+")),
+                    )
+                    .child(
+                        tool_btn("co-cmp-at", "@".into(), active_popup == Some(ComposerPopup::Mention), "Mention a teammate (@)")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.company.ai_picker = None;
+                                this.company.composer_popup = if this.company.composer_popup == Some(ComposerPopup::Mention) {
+                                    None
+                                } else {
+                                    Some(ComposerPopup::Mention)
+                                };
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        tool_btn("co-cmp-slash", "/".into(), active_popup == Some(ComposerPopup::Slash), "Slash commands & skills (/)")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.company.ai_picker = None;
+                                this.company.composer_popup = if this.company.composer_popup == Some(ComposerPopup::Slash) {
+                                    None
+                                } else {
+                                    Some(ComposerPopup::Slash)
+                                };
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        tool_btn("co-cmp-tools", tools_label, active_popup == Some(ComposerPopup::Tools) || !tags.is_empty(), "Response style, directives & MCP tools")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.company.ai_picker = None;
+                                if this.company.composer_popup == Some(ComposerPopup::Tools) {
+                                    this.company.composer_popup = None;
+                                } else {
+                                    if this.company.host_mcps_cache.is_none() {
+                                        this.company.host_mcps_cache = Some(crate::company::launch::available_host_mcp_servers());
+                                    }
+                                    this.company.composer_popup = Some(ComposerPopup::Tools);
+                                }
+                                cx.notify();
+                            })),
+                    )
+                    .child(div().w(px(1.0)).h(px(16.0)).mx(px(2.0)).bg(line()))
                     .child(
                         div()
                             .flex()
@@ -831,15 +1467,16 @@ impl Inbox {
                                 .rounded_full()
                                 .flex()
                                 .items_center()
-                                .bg(if pin_active.is_some() { c(work()).opacity(0.14) } else { white_at(0.05) })
-                                .hover(|h| h.bg(white_at(0.10)))
+                                .bg(if pin_active.is_some() { c(work()).opacity(0.16) } else { white_at(0.05) })
+                                .hover(|h| h.bg(white_at(0.11)))
                                 .tooltip(tip("Pin this message into Key Points so it is never forgotten"))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.company.pin_next = match this.company.pin_next {
                                         None => Some(KeyPointKind::Decision),
                                         Some(KeyPointKind::Decision) => Some(KeyPointKind::Constraint),
                                         Some(KeyPointKind::Constraint) => Some(KeyPointKind::Question),
-                                        Some(KeyPointKind::Question) | Some(KeyPointKind::Artifact) => None,
+                                        Some(KeyPointKind::Question) => Some(KeyPointKind::Artifact),
+                                        Some(KeyPointKind::Artifact) => None,
                                     };
                                     cx.notify();
                                 }))
@@ -851,9 +1488,40 @@ impl Inbox {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(8.0))
-                    .when(!compact && mode == ComposerMode::Mission, |f| f.child(text(META, honey()).child("Plan mode")))
-                    .child(
+                    .gap(px(7.0))
+                    .when(!compact, |f| f.child(text(META, if mode == ComposerMode::Mission { honey() } else { ink3() }).child(meta_hint)))
+                    .when(has_any_draft, |f| {
+                        f.child(
+                            div()
+                                .id("co-cmp-clear")
+                                .cursor_pointer()
+                                .px(px(7.0))
+                                .py(px(2.0))
+                                .rounded_full()
+                                .hover(|h| h.bg(white_at(0.08)))
+                                .tooltip(tip("Clear draft, attachments, reply & tags"))
+                                .on_click(cx.listener(|this, _, window, cx| this.co_clear_composer_all(window, cx)))
+                                .child(text(META, ink3()).child("Clear")),
+                        )
+                    })
+                    .child(if show_stop {
+                        div()
+                            .id("co-stop-turn")
+                            .cursor_pointer()
+                            .size(px(32.0))
+                            .rounded_full()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .bg(c(danger()))
+                            .text_size(px(12.0))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(c(0xffffff))
+                            .hover(|h| h.bg(c(danger()).opacity(0.85)))
+                            .tooltip(tip("Stop active agent turn"))
+                            .on_click(cx.listener(|this, _, _, cx| this.co_stop_active_agent(cx)))
+                            .child("\u{25a0}")
+                    } else {
                         div()
                             .id("co-send")
                             .cursor_pointer()
@@ -862,15 +1530,15 @@ impl Inbox {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .bg(if primary { c(cta_bg) } else { white_at(0.14) })
+                            .bg(if has_payload { c(cta_bg) } else { white_at(0.14) })
                             .text_size(px(16.0))
                             .font_weight(FontWeight::BOLD)
-                            .text_color(c(if primary { cta_ink } else { ink2() }))
-                            .hover(move |h| if primary { h.bg(c(cta_bg).opacity(0.85)) } else { h.bg(white_at(0.22)) })
+                            .text_color(c(if has_payload { cta_ink } else { ink2() }))
+                            .hover(move |h| if has_payload { h.bg(c(cta_bg).opacity(0.85)) } else { h.bg(white_at(0.22)) })
                             .tooltip(tip(send_tip))
                             .on_click(cx.listener(|this, _, window, cx| this.co_submit_composer(window, cx)))
-                            .child("\u{2191}"),
-                    ),
+                            .child("\u{2191}")
+                    }),
             );
 
         // Grok Bot floating pill composer (`rounded 24px`, crisp hairline + subtle shadow)
@@ -889,7 +1557,8 @@ impl Inbox {
                         .flex()
                         .flex_col()
                         .gap(px(6.0))
-                        .children(popover)
+                        .children(ai_popover)
+                        .children(floating_menu)
                         .child(
                             div()
                                 .w_full()
@@ -903,6 +1572,9 @@ impl Inbox {
                                 .flex_col()
                                 .gap(px(6.0))
                                 .children(dm_bar)
+                                .children(reply_banner)
+                                .children(attachment_tray)
+                                .children(active_tags_row)
                                 .when(show_mentions, |d| d.child(mention_row))
                                 .child(Textarea::new(ask).appearance(false).with_size(px(BODY.0 / 0.875)))
                                 .child(bottom_bar),

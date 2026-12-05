@@ -58,6 +58,91 @@ pub(in crate::inbox) enum ComposerMode {
     Solo,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::inbox) enum ComposerPopup {
+    Mention,
+    Slash,
+    Tools,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::inbox) struct ReplyTarget {
+    pub room_id: String,
+    pub seq: u64,
+    pub author: String,
+    pub excerpt: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::inbox) struct StagedAttachment {
+    pub path: String,
+    pub name: String,
+    pub ext: String,
+    pub size_label: String,
+}
+
+pub(super) const MAX_STAGED_ATTACHMENTS: usize = 6;
+
+pub(super) fn format_file_size(bytes: u64) -> String {
+    if bytes < 1024 {
+        format!("{bytes} B")
+    } else if bytes < 1024 * 1024 {
+        format!("{} KB", (bytes + 512) / 1024)
+    } else {
+        format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
+    }
+}
+
+/// Extracts an active `@query` or `/query` token at the very end of the draft for live autocomplete.
+pub(super) fn extract_trigger_query(draft: &str, trigger: char) -> Option<(usize, &str)> {
+    let bytes = draft.as_bytes();
+    let mut i = bytes.len();
+    while i > 0 {
+        let ch = draft[..i].chars().next_back()?;
+        if ch == trigger {
+            let start = i - ch.len_utf8();
+            let boundary_ok = start == 0 || draft[..start].chars().next_back().is_some_and(|c| c.is_whitespace());
+            if boundary_ok {
+                return Some((start, &draft[i..]));
+            }
+            return None;
+        }
+        if ch.is_whitespace() {
+            return None;
+        }
+        i -= ch.len_utf8();
+    }
+    None
+}
+
+/// Assembles a clean outgoing prompt combining optional reply quote, active directives, body, and attached files.
+pub(super) fn compose_outgoing_payload(
+    raw_text: &str,
+    reply: Option<&ReplyTarget>,
+    tags: &[String],
+    attachments: &[StagedAttachment],
+) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    if let Some(r) = reply {
+        parts.push(format!("> Replying to {} (#{}): \"{}\"", r.author, r.seq, r.excerpt));
+    }
+    if !tags.is_empty() {
+        parts.push(format!("[Style/Tools: {}]", tags.join(", ")));
+    }
+    let body = raw_text.trim();
+    if !body.is_empty() {
+        parts.push(body.to_string());
+    }
+    if !attachments.is_empty() {
+        let mut lines = vec!["[Attached files]".to_string()];
+        for a in attachments {
+            lines.push(format!("- {}", a.path));
+        }
+        parts.push(lines.join("\n"));
+    }
+    parts.join("\n\n")
+}
+
 #[derive(Clone, Debug)]
 pub(in crate::inbox) struct OwnerNote {
     /// Canonical project key so notes never bleed across isolated projects.
@@ -85,6 +170,16 @@ pub(in crate::inbox) struct CompanyUi {
     pub project_menu: bool,
     /// Composer submission mode: Chat (room discussion, no Job), Mission (CEO DAG), or Solo (1 Agent).
     pub composer_mode: ComposerMode,
+    /// Active floating composer menu (`@` Mention, `/` Slash commands, or `Tools` directives/MCP).
+    pub composer_popup: Option<ComposerPopup>,
+    /// Optional quoted message banner ("In reply to ...") shown above the composer input.
+    pub reply_to: Option<ReplyTarget>,
+    /// Files staged via the composer's `+` Attach picker (up to `MAX_STAGED_ATTACHMENTS`).
+    pub staged_files: Vec<StagedAttachment>,
+    /// Active Grok-style prompt modifier chips ("Deep think", "Concise", "Write tests", etc.).
+    pub composer_tags: Vec<String>,
+    /// Cached host MCP server names for the composer's Tools popover.
+    pub host_mcps_cache: Option<Vec<String>>,
     /// Optional lossless KeyPoint pin type attached to the owner's next chat message.
     pub pin_next: Option<crate::company::chat::KeyPointKind>,
     /// Whether the collapsible Pinned Key Points bar is temporarily hidden.
@@ -216,7 +311,7 @@ impl Inbox {
         self.company.open = true;
         self.company.desk = None;
         if self.company.ask.is_none() {
-            let ask = cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 8).submit_on_enter(true));
+            let ask = cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 10).submit_on_enter(true));
             let sub = cx.subscribe_in(&ask, window, |this, _, event: &InputEvent, window, cx| match event {
                 // Enter sends, Shift+Enter starts a new line; the box keeps Enter while an IME composes.
                 InputEvent::PressEnter { secondary: false, shift: false } => this.co_submit_composer(window, cx),
@@ -256,9 +351,11 @@ impl Inbox {
     /// office one level up. The page itself stays.
     pub(in crate::inbox) fn company_escape(&mut self, cx: &mut Context<Self>) -> bool {
         let co = &mut self.company;
-        let closed_ui = co.ai_picker.take().is_some()
+        let closed_ui = co.composer_popup.take().is_some()
+            || co.ai_picker.take().is_some()
             || std::mem::take(&mut co.room_menu)
-            || std::mem::take(&mut co.project_menu);
+            || std::mem::take(&mut co.project_menu)
+            || co.reply_to.take().is_some();
         let done = closed_ui || co.confirm.take().is_some() || co.menu.take().is_some();
         if done {
             cx.notify();
@@ -266,9 +363,16 @@ impl Inbox {
         done || self.co_level_up(cx)
     }
 
-    /// The box's example names the company's first project.
+    /// Context-aware placeholder that adapts to Chat / Mission / 1 AI mode and advertises `@` & `/`.
     pub(super) fn co_hint(&mut self, first_floor: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
-        let hint = ask_hint(first_floor);
+        let hint = match self.company.composer_mode {
+            ComposerMode::Mission => format!("Plan a mission (e.g. {}) · / for commands", ask_hint(first_floor)),
+            ComposerMode::Solo => "Ask 1 AI agent directly · + attach files, / for commands".to_string(),
+            ComposerMode::Chat => match &self.company.center {
+                CenterView::Agent(_) => "Message specialist directly · + attach files, / for commands".to_string(),
+                _ => format!("Message #{} · @ to mention, / for commands", first_floor.unwrap_or("team-hq")),
+            },
+        };
         if self.company.hint == hint {
             return;
         }
@@ -525,13 +629,237 @@ impl Inbox {
     pub(super) fn co_insert_mention(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(ask) = self.company.ask.clone() else { return };
         let cur = ask.read(cx).value().to_string();
-        let prefix = if cur.is_empty() || cur.ends_with(' ') { "" } else { " " };
-        let next = format!("{cur}{prefix}@{name} ");
+        let next = if let Some((start, _)) = extract_trigger_query(&cur, '@') {
+            format!("{}@{name} ", &cur[..start])
+        } else {
+            let prefix = if cur.is_empty() || cur.ends_with(' ') || cur.ends_with('\n') { "" } else { " " };
+            format!("{cur}{prefix}@{name} ")
+        };
+        self.company.composer_popup = None;
         ask.update(cx, |a, cx| {
             a.set_value(next, window, cx);
             a.focus(window, cx);
         });
         cx.notify();
+    }
+
+    /// Sets an inline "In reply to ..." quote banner on the composer and focuses input.
+    pub(super) fn co_set_reply(&mut self, room_id: &str, seq: u64, author: &str, raw_text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let single_line: String = raw_text
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ");
+        let mut excerpt: String = single_line.chars().take(100).collect();
+        if single_line.chars().count() > 100 {
+            excerpt.push_str("...");
+        }
+        self.company.reply_to = Some(ReplyTarget {
+            room_id: room_id.to_string(),
+            seq,
+            author: author.to_string(),
+            excerpt,
+        });
+        if let Some(ask) = self.company.ask.clone() {
+            ask.update(cx, |a, cx| a.focus(window, cx));
+        }
+        cx.notify();
+    }
+
+    /// Opens Windows' native multi-file picker to stage files into the Grok Bot attachment tray.
+    pub(super) fn co_attach_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.company.staged_files.len() >= MAX_STAGED_ATTACHMENTS {
+            self.toast(format!("Max {MAX_STAGED_ATTACHMENTS} attachments per message."), cx);
+            return;
+        }
+        self.company.composer_popup = None;
+        self.company.ai_picker = None;
+        let picked = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: true,
+            prompt: Some("Attach files or images to your message".into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = picked.await {
+                let _ = this.update_in(cx, |this, window, cx| {
+                    for p in paths {
+                        if this.company.staged_files.len() >= MAX_STAGED_ATTACHMENTS {
+                            break;
+                        }
+                        let full = p.display().to_string();
+                        if this.company.staged_files.iter().any(|s| s.path.eq_ignore_ascii_case(&full)) {
+                            continue;
+                        }
+                        let name = p
+                            .file_name()
+                            .map(|n| n.to_string_lossy().to_string())
+                            .unwrap_or_else(|| full.clone());
+                        let ext = p
+                            .extension()
+                            .map(|e| e.to_string_lossy().to_ascii_uppercase())
+                            .unwrap_or_else(|| "FILE".into());
+                        let size_label = std::fs::metadata(&p)
+                            .map(|m| format_file_size(m.len()))
+                            .unwrap_or_else(|_| "File".into());
+                        this.company.staged_files.push(StagedAttachment {
+                            path: full,
+                            name,
+                            ext,
+                            size_label,
+                        });
+                    }
+                    if let Some(ask) = this.company.ask.clone() {
+                        ask.update(cx, |a, cx| a.focus(window, cx));
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub(super) fn co_remove_attachment(&mut self, idx: usize, cx: &mut Context<Self>) {
+        if idx < self.company.staged_files.len() {
+            self.company.staged_files.remove(idx);
+            cx.notify();
+        }
+    }
+
+    pub(super) fn co_toggle_composer_tag(&mut self, tag: &str, cx: &mut Context<Self>) {
+        if let Some(pos) = self.company.composer_tags.iter().position(|t| t == tag) {
+            self.company.composer_tags.remove(pos);
+        } else {
+            self.company.composer_tags.push(tag.to_string());
+        }
+        cx.notify();
+    }
+
+    pub(super) fn co_clear_composer_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.company.reply_to = None;
+        self.company.staged_files.clear();
+        self.company.composer_tags.clear();
+        self.company.pin_next = None;
+        self.company.composer_popup = None;
+        self.company.ai_picker = None;
+        self.company.box_failure = None;
+        if let Some(ask) = self.company.ask.clone() {
+            ask.update(cx, |a, cx| {
+                a.set_value("", window, cx);
+                a.focus(window, cx);
+            });
+        }
+        cx.notify();
+    }
+
+    /// Executes or inserts a Grok Bot `/` slash command from the floating Slash Menu or direct Enter.
+    pub(super) fn co_apply_slash_command(&mut self, cmd: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(ask) = self.company.ask.clone() else { return };
+        let cur = ask.read(cx).value().to_string();
+        let stripped = if let Some((start, _)) = extract_trigger_query(&cur, '/') {
+            cur[..start].trim_end().to_string()
+        } else {
+            cur.trim_end().to_string()
+        };
+        self.company.composer_popup = None;
+        self.company.ai_picker = None;
+
+        match cmd {
+            "mission" => {
+                self.company.composer_mode = ComposerMode::Mission;
+                self.company.solo_mode = false;
+                ask.update(cx, |a, cx| {
+                    a.set_value(stripped, window, cx);
+                    a.focus(window, cx);
+                });
+            }
+            "solo" => {
+                self.company.composer_mode = ComposerMode::Solo;
+                self.company.solo_mode = true;
+                ask.update(cx, |a, cx| {
+                    a.set_value(stripped, window, cx);
+                    a.focus(window, cx);
+                });
+            }
+            "brain" => {
+                ask.update(cx, |a, cx| a.set_value(stripped, window, cx));
+                self.company.page_tab = TeamTab::Brain;
+            }
+            "pin" => {
+                self.company.pin_next = match self.company.pin_next {
+                    None => Some(crate::company::chat::KeyPointKind::Decision),
+                    Some(crate::company::chat::KeyPointKind::Decision) => Some(crate::company::chat::KeyPointKind::Constraint),
+                    Some(crate::company::chat::KeyPointKind::Constraint) => Some(crate::company::chat::KeyPointKind::Question),
+                    Some(crate::company::chat::KeyPointKind::Question) => Some(crate::company::chat::KeyPointKind::Artifact),
+                    Some(crate::company::chat::KeyPointKind::Artifact) => None,
+                };
+                ask.update(cx, |a, cx| {
+                    a.set_value(stripped, window, cx);
+                    a.focus(window, cx);
+                });
+            }
+            "clear" => {
+                self.co_clear_composer_all(window, cx);
+                return;
+            }
+            "hire" => {
+                let prefix = if stripped.is_empty() { "" } else { " " };
+                let next = format!("{stripped}{prefix}@CEO Hãy tuyển và lưu thêm chuyên gia mới: ");
+                ask.update(cx, |a, cx| {
+                    a.set_value(next, window, cx);
+                    a.focus(window, cx);
+                });
+            }
+            "review" => {
+                let prefix = if stripped.is_empty() { "" } else { " " };
+                let next = format!("{stripped}{prefix}@CEO Review thay đổi hiện tại, soi lỗi logic/edge-case và báo kết quả: ");
+                ask.update(cx, |a, cx| {
+                    a.set_value(next, window, cx);
+                    a.focus(window, cx);
+                });
+            }
+            "plan" => {
+                let prefix = if stripped.is_empty() { "" } else { " " };
+                let next = format!("{stripped}{prefix}@CEO Lập kế hoạch kiến trúc từng bước trước khi triển khai: ");
+                ask.update(cx, |a, cx| {
+                    a.set_value(next, window, cx);
+                    a.focus(window, cx);
+                });
+            }
+            "fix" => {
+                let prefix = if stripped.is_empty() { "" } else { " " };
+                let next = format!("{stripped}{prefix}Chẩn đoán lỗi, tìm nguyên nhân gốc và sửa dứt điểm kèm test: ");
+                ask.update(cx, |a, cx| {
+                    a.set_value(next, window, cx);
+                    a.focus(window, cx);
+                });
+            }
+            "research" => {
+                let prefix = if stripped.is_empty() { "" } else { " " };
+                let next = format!("{stripped}{prefix}Nghiên cứu sâu codebase/tài liệu và đề xuất phương án tối ưu cho: ");
+                ask.update(cx, |a, cx| {
+                    a.set_value(next, window, cx);
+                    a.focus(window, cx);
+                });
+            }
+            _ => {}
+        }
+        cx.notify();
+    }
+
+    /// Stops any currently running agent seat for the active room (used by the Stop button in the composer).
+    pub(super) fn co_stop_active_agent(&mut self, cx: &mut Context<Self>) {
+        let target_idx = match &self.company.center {
+            CenterView::Solo(idx) if *idx < self.fleet.seats.len() => Some(*idx),
+            CenterView::Agent(pid) => self.co_seat(pid),
+            _ => self.co_seat(FOUNDER_ID),
+        };
+        if let Some(idx) = target_idx {
+            self.fleet.stop(idx);
+            self.toast("Stopped active agent turn.", cx);
+            cx.notify();
+        }
     }
 
     /// Pins an existing chat message into the room's lossless Key Points ledger.
@@ -660,6 +988,18 @@ impl Inbox {
         if self.company.confirm.is_some() {
             return;
         }
+        // Intercept standalone quick slash actions typed directly ("/clear", "/brain", "/mission", "/solo", "/pin")
+        if let Some(ask) = self.company.ask.clone() {
+            let raw = ask.read(cx).value().trim().to_string();
+            if let Some(cmd) = raw.strip_prefix('/')
+                && matches!(cmd, "clear" | "brain" | "mission" | "solo" | "pin")
+            {
+                self.co_apply_slash_command(cmd, window, cx);
+                return;
+            }
+        }
+        self.company.composer_popup = None;
+        self.company.ai_picker = None;
         if self.company.solo_mode || self.company.composer_mode == ComposerMode::Solo {
             if let CenterView::Solo(idx) = self.company.center
                 && idx < self.fleet.seats.len()
@@ -677,11 +1017,17 @@ impl Inbox {
         self.co_post_chat(window, cx);
     }
 
-    /// Posts the composer text to the active chat room (#team-hq, #<project>, #mission-<id>, or DM).
+    /// Posts the composer text (+ optional reply quote, directives, and attachments) to the active chat room.
     pub(super) fn co_post_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(ask) = self.company.ask.clone() else { return };
-        let text = ask.read(cx).value().to_string();
-        if text.trim().is_empty() {
+        let raw_text = ask.read(cx).value().to_string();
+        let payload = compose_outgoing_payload(
+            &raw_text,
+            self.company.reply_to.as_ref(),
+            &self.company.composer_tags,
+            &self.company.staged_files,
+        );
+        if payload.trim().is_empty() {
             return;
         }
         let active_floor = self.co_current_floor_from_engine().map(|(id, _)| id);
@@ -698,14 +1044,17 @@ impl Inbox {
         let pin_kind = self.company.pin_next.take();
         self.company.box_failure = None;
         let res = self.co_engine(cx, |e, host| {
-            e.post_owner_chat(host, &room_id, active_floor.as_deref(), &text, pin_kind)
+            e.post_owner_chat(host, &room_id, active_floor.as_deref(), &payload, pin_kind)
         });
         match res {
             Some(Ok(())) => {
                 if pin_kind.is_some() {
                     self.company.pins_hidden = false;
                 }
-                if ask.read(cx).value() == text {
+                self.company.reply_to = None;
+                self.company.staged_files.clear();
+                self.company.composer_popup = None;
+                if ask.read(cx).value() == raw_text {
                     ask.update(cx, |a, cx| a.set_value("", window, cx));
                 }
             }
@@ -741,20 +1090,28 @@ impl Inbox {
     /// Sends a follow-up message to a Quick Solo agent right from its clean room.
     pub(super) fn co_solo_followup(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(ask) = self.company.ask.clone() else { return };
-        let text = ask.read(cx).value().to_string();
-        if text.trim().is_empty() || index >= self.fleet.seats.len() {
+        let raw_text = ask.read(cx).value().to_string();
+        let payload = compose_outgoing_payload(
+            &raw_text,
+            self.company.reply_to.as_ref(),
+            &self.company.composer_tags,
+            &self.company.staged_files,
+        );
+        if payload.trim().is_empty() || index >= self.fleet.seats.len() {
             return;
         }
         if self.fleet.seats[index].terminal.is_none() {
             let _ = self.fleet.start(index, cx);
         }
         let seat_id = self.fleet.seats[index].spec.id.clone();
-        self.queue_message(seat_id.clone(), text.trim().to_string(), cx);
+        self.queue_message(seat_id.clone(), payload.clone(), cx);
         let project = self.co_active_key().unwrap_or_default();
-        self.company.owner_log.push(OwnerNote { project, target: format!("solo:{seat_id}"), text: text.trim().to_string() });
-        let trimmed = text.trim().to_string();
-        let _ = self.co_engine(cx, |e, host| e.append_solo_message(host, &seat_id, "owner", "You", &trimmed));
-        if ask.read(cx).value() == text {
+        self.company.owner_log.push(OwnerNote { project, target: format!("solo:{seat_id}"), text: payload.clone() });
+        let _ = self.co_engine(cx, |e, host| e.append_solo_message(host, &seat_id, "owner", "You", &payload));
+        self.company.reply_to = None;
+        self.company.staged_files.clear();
+        self.company.composer_popup = None;
+        if ask.read(cx).value() == raw_text {
             ask.update(cx, |a, cx| a.set_value("", window, cx));
         }
         cx.notify();
@@ -763,8 +1120,14 @@ impl Inbox {
     /// Launches a single standalone agent for a quick one-off task, staying inside the Team Workspace.
     pub(super) fn co_launch_solo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(ask) = self.company.ask.clone() else { return };
-        let text = ask.read(cx).value().to_string();
-        if text.trim().is_empty() {
+        let raw_text = ask.read(cx).value().to_string();
+        let payload = compose_outgoing_payload(
+            &raw_text,
+            self.company.reply_to.as_ref(),
+            &self.company.composer_tags,
+            &self.company.staged_files,
+        );
+        if payload.trim().is_empty() {
             return;
         }
         let dir = self
@@ -786,15 +1149,17 @@ impl Inbox {
         };
         let before_len = self.fleet.seats.len();
         // quiet: true keeps us inside the clean Team Workspace instead of jumping to the raw terminal view.
-        match self.launch(Launch { program, args, dir, count: 1, job: text.clone(), remembered, quiet: true }, window, cx) {
+        match self.launch(Launch { program, args, dir, count: 1, job: payload.clone(), remembered, quiet: true }, window, cx) {
             Ok(()) => {
                 ask.update(cx, |a, cx| a.set_value("", window, cx));
+                self.company.reply_to = None;
+                self.company.staged_files.clear();
+                self.company.composer_popup = None;
                 if self.fleet.seats.len() > before_len {
                     let seat_id = self.fleet.seats[before_len].spec.id.clone();
                     let project = self.co_active_key().unwrap_or_default();
-                    let trimmed = text.trim().to_string();
-                    self.company.owner_log.push(OwnerNote { project, target: format!("solo:{seat_id}"), text: trimmed.clone() });
-                    let _ = self.co_engine(cx, |e, host| e.append_solo_message(host, &seat_id, "owner", "You", &trimmed));
+                    self.company.owner_log.push(OwnerNote { project, target: format!("solo:{seat_id}"), text: payload.clone() });
+                    let _ = self.co_engine(cx, |e, host| e.append_solo_message(host, &seat_id, "owner", "You", &payload));
                     self.company.center = CenterView::Solo(before_len);
                 }
                 self.company.inspect_console = false;
@@ -839,22 +1204,31 @@ impl Inbox {
             return;
         }
         let Some(ask) = self.company.ask.clone() else { return };
-        let text = ask.read(cx).value().to_string();
-        if text.trim().is_empty() || (self.co_active_engine().is_none() && self.company.demo.is_none()) {
+        let raw_text = ask.read(cx).value().to_string();
+        let payload = compose_outgoing_payload(
+            &raw_text,
+            self.company.reply_to.as_ref(),
+            &self.company.composer_tags,
+            &self.company.staged_files,
+        );
+        if payload.trim().is_empty() || (self.co_active_engine().is_none() && self.company.demo.is_none()) {
             return;
         }
         self.company.box_failure = None;
         let floor = self.co_current_floor_from_engine().map(|(id, _)| id);
         let r = match &mut self.company.demo {
-            Some(d) => Some(Ok(d.give_job(&text))),
-            None => self.co_engine(cx, |e, host| e.give_job_on_floor(host, &text, floor.as_deref())),
+            Some(d) => Some(Ok(d.give_job(&payload))),
+            None => self.co_engine(cx, |e, host| e.give_job_on_floor(host, &payload, floor.as_deref())),
         };
         match r {
             Some(Ok(())) => {
                 let project = self.co_active_key().unwrap_or_default();
-                self.company.owner_log.push(OwnerNote { project, target: FOUNDER_ID.into(), text: text.trim().to_string() });
+                self.company.owner_log.push(OwnerNote { project, target: FOUNDER_ID.into(), text: payload });
                 self.company.composer_mode = ComposerMode::Chat;
-                if ask.read(cx).value() == text {
+                self.company.reply_to = None;
+                self.company.staged_files.clear();
+                self.company.composer_popup = None;
+                if ask.read(cx).value() == raw_text {
                     ask.update(cx, |a, cx| a.set_value("", window, cx));
                 }
                 if let Some(latest) = self.co_active_engine().and_then(|e| e.view().jobs.last().map(|j| j.id.clone())) {
@@ -1030,5 +1404,50 @@ impl Inbox {
             self.open_changes(index, window, cx);
         }
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod composer_tests {
+    use super::{ReplyTarget, StagedAttachment, compose_outgoing_payload, extract_trigger_query, format_file_size};
+
+    #[test]
+    fn trigger_query_parses_at_mentions_and_slash_commands() {
+        assert_eq!(extract_trigger_query("@bo", '@'), Some((0, "bo")));
+        assert_eq!(extract_trigger_query("hey @An", '@'), Some((4, "An")));
+        assert_eq!(extract_trigger_query("mail@host.com", '@'), None);
+        assert_eq!(extract_trigger_query("hello @Ana ", '@'), None);
+        assert_eq!(extract_trigger_query("/re", '/'), Some((0, "re")));
+        assert_eq!(extract_trigger_query("ok /pin", '/'), Some((3, "pin")));
+        assert_eq!(extract_trigger_query("https://example.com", '/'), None);
+    }
+
+    #[test]
+    fn compose_payload_includes_reply_directives_text_and_attachments() {
+        let reply = ReplyTarget {
+            room_id: "team-hq".into(),
+            seq: 4,
+            author: "CEO".into(),
+            excerpt: "Ready to ship".into(),
+        };
+        let tags = vec!["Deep think".into(), "Write tests".into()];
+        let files = vec![StagedAttachment {
+            path: "D:\\proj\\src\\main.rs".into(),
+            name: "main.rs".into(),
+            ext: "RS".into(),
+            size_label: "4 KB".into(),
+        }];
+        let out = compose_outgoing_payload("Fix the login bug", Some(&reply), &tags, &files);
+        assert!(out.contains("> Replying to CEO (#4): \"Ready to ship\""));
+        assert!(out.contains("[Style/Tools: Deep think, Write tests]"));
+        assert!(out.contains("Fix the login bug"));
+        assert!(out.contains("[Attached files]\n- D:\\proj\\src\\main.rs"));
+    }
+
+    #[test]
+    fn formats_file_sizes_readably() {
+        assert_eq!(format_file_size(512), "512 B");
+        assert_eq!(format_file_size(2048), "2 KB");
+        assert_eq!(format_file_size(1_572_864), "1.5 MB");
     }
 }
