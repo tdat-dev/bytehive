@@ -14,9 +14,9 @@ type Launch = Result<(Vec<String>, Vec<(String, String)>), String>;
 static PREPARED: Mutex<Vec<(String, Launch)>> = Mutex::new(Vec::new());
 
 /// Make a seat's launch ready: the company read, the person's files written, the
-/// args worked out. Blocking: run it off the UI thread before the seat starts.
-pub fn prepare(seat: &str, person: &str, root: &Path) {
-    let launch = launch_for(root, person, None, "");
+/// args worked out for `run_dir` (their worktree or project folder). Blocking: run off the UI thread.
+pub fn prepare(seat: &str, person: &str, root: &Path, run_dir: &str) {
+    let launch = launch_for(root, person, None, run_dir);
     let mut ready = PREPARED.lock().unwrap_or_else(|p| p.into_inner());
     ready.retain(|(id, _)| id != seat);
     ready.push((seat.to_string(), launch));

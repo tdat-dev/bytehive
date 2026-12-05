@@ -122,6 +122,11 @@ fn selective_wake_only_targets_mentioned_or_notified_teammates() {
     // Explicit notify + @CEO wakes both, deduplicated, never waking sender.
     let both = resolve_wake_targets(&c, "p-ana", Some("app"), &["designer".into(), "Ana".into()], "@CEO please confirm");
     assert_eq!(both, vec!["p-bob".to_string(), FOUNDER_ID.to_string()]);
+
+    // @team wakes CEO + all specialists on the active floor (excluding sender and other floors).
+    let team = resolve_wake_targets(&c, "owner", Some("app"), &[], "@team standup check");
+    assert!(team.contains(&"founder".to_string()) && team.contains(&"p-ana".to_string()) && team.contains(&"p-bob".to_string()));
+    assert!(!team.contains(&"p-cid".to_string()), "other floor specialist must not be woken");
 }
 
 #[test]

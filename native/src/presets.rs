@@ -17,10 +17,10 @@ pub struct Preset {
 pub const PRESETS: &[Preset] = &[
     Preset { id: "claude", label: "Claude Code", program: "claude", skip_args: &["--dangerously-skip-permissions"] },
     Preset { id: "codex", label: "Codex", program: "codex", skip_args: &["--yolo"] },
-    Preset { id: "agy", label: "Antigravity", program: "agy", skip_args: &[] },
-    Preset { id: "opencode", label: "OpenCode", program: "opencode", skip_args: &[] },
+    Preset { id: "agy", label: "Antigravity", program: "agy", skip_args: &["--dangerously-skip-permissions"] },
+    Preset { id: "opencode", label: "OpenCode", program: "opencode", skip_args: &["--auto"] },
     Preset { id: "gemini", label: "Gemini", program: "gemini", skip_args: &["--yolo"] },
-    Preset { id: "cursor", label: "Cursor Agent", program: "cursor-agent", skip_args: &[] },
+    Preset { id: "cursor", label: "Cursor Agent", program: "cursor-agent", skip_args: &["--yolo", "--approve-mcps", "--trust"] },
     Preset { id: "copilot", label: "GitHub Copilot", program: "copilot", skip_args: &["--allow-all-tools"] },
     Preset { id: "qwen", label: "Qwen Code", program: "qwen", skip_args: &["--yolo"] },
     Preset { id: "aider", label: "Aider", program: "aider", skip_args: &["--yes-always"] },
@@ -33,10 +33,18 @@ pub fn preset(id: &str) -> Option<&'static Preset> {
 }
 
 /// Whether `program` is on PATH, as cmd.exe would find it.
+/// Skips VS Code's non-functional `copilot-shim` stub when probing `copilot`.
 pub fn installed(program: &str) -> bool {
     let Some(path) = std::env::var_os("PATH") else { return true };
     let exts = [".exe", ".cmd", ".bat", ".com", ".ps1", ""];
-    std::env::split_paths(&path).any(|dir| exts.iter().any(|ext| dir.join(format!("{program}{ext}")).is_file()))
+    std::env::split_paths(&path).any(|dir| {
+        if program.eq_ignore_ascii_case("copilot")
+            && dir.to_string_lossy().to_ascii_lowercase().contains("copilot-shim")
+        {
+            return false;
+        }
+        exts.iter().any(|ext| dir.join(format!("{program}{ext}")).is_file())
+    })
 }
 
 /// A task's first line, short enough for a queue row and a header (crew.ts taskTitle).

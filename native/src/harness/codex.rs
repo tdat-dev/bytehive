@@ -11,8 +11,15 @@
 
 use std::path::Path;
 
-/// The variables the bytehive server reads to know the agent (fleet.rs, browser hub).
-const IDENTITY: [&str; 5] = ["BYTEHIVE_AGENT", "BYTEHIVE_WORKSPACE", "BYTEHIVE_RUN_DIR", "BYTEHIVE_HUB_FILE", "BYTEHIVE_AGENT_ID"];
+/// The variables the bytehive server reads to know the agent (fleet.rs, browser hub, isolated project company root).
+const IDENTITY: [&str; 6] = [
+    "BYTEHIVE_AGENT",
+    "BYTEHIVE_WORKSPACE",
+    "BYTEHIVE_RUN_DIR",
+    "BYTEHIVE_HUB_FILE",
+    "BYTEHIVE_AGENT_ID",
+    "BYTEHIVE_COMPANY_ROOT",
+];
 
 fn safe(value: &str) -> bool {
     !value.chars().any(|c| "\"'%^&|<>!\r\n".contains(c))

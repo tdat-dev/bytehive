@@ -27,7 +27,7 @@ fn the_clis_used_here_miss_no_piece_that_can_be_given() {
         let c = coverage(cli);
         assert!([c.laws, c.mcp, c.guards].iter().all(|w| *w == Way::PerRun), "{cli}: {c:?}");
     }
-    for cli in ["agy", "opencode"] {
+    for cli in ["agy", "opencode", "cursor-agent"] {
         let c = coverage(cli);
         assert_ne!(c.laws, Way::None, "{cli}");
         assert_ne!(c.mcp, Way::None, "{cli}");
@@ -61,7 +61,7 @@ fn codex_gets_the_laws_and_the_installed_server_with_who_it_is() {
     assert!(has_pair(&p.args, "-c", "mcp_servers.bytehive.command='node'"));
     assert!(has_pair(&p.args, "-c", "mcp_servers.bytehive.args=['C:/Users/me/AppData/Local/ByteHive/mcp-server/bytehive-mcp.mjs']"));
     let vars = p.args.iter().find(|a| a.starts_with("mcp_servers.bytehive.env_vars=")).expect("env_vars");
-    assert!(vars.contains("'BYTEHIVE_AGENT'") && vars.contains("'BYTEHIVE_HUB_FILE'"));
+    assert!(vars.contains("'BYTEHIVE_AGENT'") && vars.contains("'BYTEHIVE_HUB_FILE'") && vars.contains("'BYTEHIVE_COMPANY_ROOT'"));
 }
 
 #[test]
@@ -119,6 +119,15 @@ fn opencodes_folder_has_the_laws_and_the_owners_config_but_not_their_agents_md()
     opencode::prepare(&lean, &owner, LAWS).unwrap();
     assert_eq!(std::fs::read_to_string(lean.join("opencode.json")).unwrap(), "{\"model\":\"b\"}");
     assert_eq!(std::fs::read_to_string(owner.join("AGENTS.md")).unwrap(), "121 KB of the owner's", "the owner's file is untouched");
+}
+
+#[test]
+fn cursor_agent_gets_the_laws_as_an_mdc_rules_file_kept_out_of_git() {
+    let p = plan("cursor-agent", r"D:\proj", &inputs(None, None));
+    let (path, text) = p.file.expect("cursor rules file");
+    assert_eq!(path, Path::new(r"D:\proj").join(".cursor/rules/bytehive.mdc"));
+    assert!(text.contains(LAWS) && text.contains("alwaysApply: true"));
+    assert_eq!(p.exclude.as_deref(), Some(".cursor/rules/bytehive.mdc"));
 }
 
 #[test]

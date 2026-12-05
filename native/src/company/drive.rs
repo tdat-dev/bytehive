@@ -105,16 +105,21 @@ fn load(root: &std::path::Path) -> Result<Loaded, String> {
     Ok(Loaded { company, jobs, unreadable, roles })
 }
 
-/// Settle Claude's folder question, then make the worktree. Blocking.
+/// Make the worktree first, settle Claude's folder trust on the resolved run folder,
+/// and write the person's per-CLI launch files into that exact run folder. Blocking.
 pub(crate) fn prepare(p: &Prepare) -> Ready {
-    let trust = if p.claude { super::trust::trust_folder(&p.dir) } else { Ok(()) };
-    // The company read and the person's files written here, not at the start.
-    super::seat::prepare(&p.seat, &p.person, &p.company_root);
     let worktree = p.worktree.then(|| {
         let root = agent_core::git::repo_root(std::path::Path::new(&p.dir)).ok_or_else(|| "the project is not a git repo".to_string())?;
         let branch = crate::worktree::branch_name(&p.name, &p.seat);
         crate::worktree::add(&root, &branch).map(|path| (path, branch))
     });
+    let run_dir = match &worktree {
+        Some(Ok((path, _))) => path.as_str(),
+        _ => p.dir.as_str(),
+    };
+    let trust = if p.claude { super::trust::trust_folder(run_dir) } else { Ok(()) };
+    // The company read and the person's files written for the ACTUAL run_dir (including new worktree).
+    super::seat::prepare(&p.seat, &p.person, &p.company_root, run_dir);
     Ready { seat: p.seat.clone(), person: p.person.clone(), trust, worktree }
 }
 

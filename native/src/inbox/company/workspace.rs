@@ -261,6 +261,7 @@ impl Inbox {
             .hover(|h| h.bg(white_at(0.13)))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.company.room_menu = false;
+                this.company.composer_popup = None;
                 if this.company.ai_picker.as_deref() == Some(picker_key) {
                     this.company.ai_picker = None;
                 } else {

@@ -260,6 +260,17 @@ impl Fleet {
             _ => (Vec::new(), None),
         };
         let mut args = base;
+        // Company agents always need their preset's non-interactive auto-approve flags
+        // (even for older seats restored from session.json before skip_args were updated).
+        if seat.spec.person.is_some()
+            && let Some(preset) = crate::presets::preset(&program)
+        {
+            for flag in preset.skip_args {
+                if !args.iter().any(|a| a == flag) {
+                    args.push((*flag).to_string());
+                }
+            }
+        }
         args.extend(extra);
         let (run_args, run_env) = run_extras(&seat.spec, &program).map_err(|e| anyhow::anyhow!("{} did not start: {e}", seat.spec.name))?;
         args.extend(run_args);

@@ -365,9 +365,16 @@ fn cli_launch_supports_codex_and_antigravity_role_packs() {
     let (codex_args, codex_env) = cli_launch("codex", ws.path().to_str().unwrap(), root.path(), &p, &r, &f, server, "C:\\Users\\t");
     assert!(codex_args.iter().any(|a| a.starts_with("developer_instructions=")), "{codex_args:?}");
     assert!(codex_args.iter().any(|a| a.contains("mcp_servers.bytehive.command")), "{codex_args:?}");
+    assert!(codex_args.iter().any(|a| a.contains("BYTEHIVE_COMPANY_ROOT")), "{codex_args:?}");
     assert!(codex_env.iter().any(|(k, v)| k == "BYTEHIVE_AGENT_ID" && v == "p1"));
+    assert!(codex_env.iter().any(|(k, _)| k == "BYTEHIVE_COMPANY_ROOT"));
 
     let (_agy_args, agy_env) = cli_launch("agy", ws.path().to_str().unwrap(), root.path(), &p, &r, &f, server, "C:\\Users\\t");
     assert!(ws.path().join(".agents/rules/bytehive.md").is_file());
     assert!(agy_env.iter().any(|(k, v)| k == "BYTEHIVE_AGENT_ID" && v == "p1"));
+
+    let (_cur_args, cur_env) = cli_launch("cursor", ws.path().to_str().unwrap(), root.path(), &p, &r, &f, server, "C:\\Users\\t");
+    assert!(ws.path().join(".cursor/rules/bytehive.mdc").is_file());
+    assert!(cur_env.iter().any(|(k, v)| k == "BYTEHIVE_AGENT_ID" && v == "p1"));
+    assert!(cur_env.iter().any(|(k, _)| k == "BYTEHIVE_COMPANY_ROOT"));
 }

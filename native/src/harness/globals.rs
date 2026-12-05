@@ -47,6 +47,14 @@ fn targets(home: &Path, server: &str) -> Vec<Target> {
             entry: json!({ "command": "node", "args": [server] }),
             fresh: json!({}),
         },
+        Target {
+            cli: "cursor-agent",
+            file: home.join(".cursor").join("mcp.json"),
+            key: "mcpServers",
+            inner: None,
+            entry: json!({ "command": "node", "args": [server] }),
+            fresh: json!({}),
+        },
     ]
 }
 

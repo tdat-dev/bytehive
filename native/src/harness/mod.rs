@@ -55,6 +55,8 @@ pub fn coverage(program: &str) -> Coverage {
         // A config folder of its own per run, its AGENTS.md the laws (opencode.rs);
         // the MCP entry is the one kept in the owner's opencode.json, copied in.
         "opencode" => Coverage { laws: PerRun, mcp: KeptInConfig, guards: None },
+        // Cursor Agent reads .cursor/rules/bytehive.mdc per run and ~/.cursor/mcp.json for MCP.
+        "cursor-agent" | "cursor" => Coverage { laws: PerRun, mcp: KeptInConfig, guards: None },
         _ => Coverage { laws: None, mcp: None, guards: None },
     }
 }
@@ -101,7 +103,20 @@ pub fn plan(program: &str, run_dir: &str, i: &Inputs) -> Plan {
         }
         "agy" | "antigravity" => antigravity::plan(run_dir, i.laws),
         "opencode" => opencode::plan(i.opencode_dir),
+        "cursor-agent" | "cursor" => cursor_plan(run_dir, i.laws),
         _ => Plan::default(),
+    }
+}
+
+/// Cursor Agent: standing rules in `<run_dir>/.cursor/rules/bytehive.mdc`, excluded from git.
+pub(crate) fn cursor_plan(run_dir: &str, laws: &str) -> Plan {
+    const RULES: &str = ".cursor/rules/bytehive.mdc";
+    let text = format!("---\ndescription: ByteHive Team Workspace rules and agent identity\nalwaysApply: true\n---\n\n# ByteHive\n\n{laws}\n");
+    Plan {
+        args: Vec::new(),
+        file: Some((Path::new(run_dir).join(RULES), text)),
+        exclude: Some(RULES.to_string()),
+        ..Default::default()
     }
 }
 

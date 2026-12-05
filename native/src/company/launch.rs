@@ -225,7 +225,7 @@ pub fn available_host_mcp_servers() -> Vec<String> {
 }
 
 /// Builds CLI-specific launch arguments and extra environment variables for a Role Pack.
-/// Supports Claude Code, Codex, OpenCode, and Antigravity (`agy`).
+/// Supports Claude Code, Codex, OpenCode, Antigravity (`agy`), and Cursor Agent (`cursor-agent`).
 pub fn cli_launch(
     program: &str,
     run_dir: &str,
@@ -237,7 +237,12 @@ pub fn cli_launch(
     home: &str,
 ) -> (Vec<String>, Vec<(String, String)>) {
     let mut envs = env(person, root, home);
-    match program.to_ascii_lowercase().as_str() {
+    let canonical = crate::presets::preset(program).map(|p| p.program).unwrap_or(program);
+    if matches!(canonical, "opencode" | "agy" | "cursor-agent") {
+        // Ensure global config-file CLIs point at this app's live bytehive-mcp.mjs before launch.
+        crate::harness::sync_globals();
+    }
+    match canonical.to_ascii_lowercase().as_str() {
         "claude" => (args(role, files), envs),
         "codex" => {
             let prompt_path = files.prompt.to_string_lossy().replace('\\', "/");
@@ -267,8 +272,29 @@ pub fn cli_launch(
             (Vec::new(), envs)
         }
         "agy" | "antigravity" => {
-            if let Ok(full_prompt) = std::fs::read_to_string(&files.prompt) {
+            if !run_dir.trim().is_empty()
+                && let Ok(full_prompt) = std::fs::read_to_string(&files.prompt)
+            {
                 let plan = crate::harness::antigravity::plan(run_dir, &full_prompt);
+                if let Some((path, text)) = &plan.file {
+                    let _ = write_new(path, text);
+                }
+                if let Some(rel) = plan.exclude {
+                    let dir = run_dir.to_string();
+                    std::thread::spawn(move || {
+                        let _ = crate::gitexclude::keep_out_line(&dir, &rel);
+                    });
+                }
+                envs.extend(plan.env);
+                return (plan.args, envs);
+            }
+            (Vec::new(), envs)
+        }
+        "cursor-agent" | "cursor" => {
+            if !run_dir.trim().is_empty()
+                && let Ok(full_prompt) = std::fs::read_to_string(&files.prompt)
+            {
+                let plan = crate::harness::cursor_plan(run_dir, &full_prompt);
                 if let Some((path, text)) = &plan.file {
                     let _ = write_new(path, text);
                 }

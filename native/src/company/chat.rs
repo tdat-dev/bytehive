@@ -374,6 +374,19 @@ pub fn resolve_wake_targets(
             }
             continue;
         }
+        if token == "team" || token == "all" {
+            for p in &company.people {
+                if p.id == sender_id {
+                    continue;
+                }
+                let on_floor = p.rank == super::types::Rank::Founder
+                    || floor_id.is_none_or(|f| p.floor.as_deref() == Some(f));
+                if on_floor && !ids.contains(&p.id) {
+                    ids.push(p.id.clone());
+                }
+            }
+            continue;
+        }
         // Match by person name or role (preferring active floor first).
         let matched: Option<&Person> = company
             .people
