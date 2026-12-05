@@ -20,7 +20,7 @@ use crate::company::types::{FOUNDER_ID, Rank};
 use super::look::*;
 use super::model::{OfficeModel, OfficePerson, OfficeState};
 use super::state::{CenterView, ComposerMode, RightPanel};
-use super::workspace::{ai_label, channel_slug, parse_hex_color};
+use super::workspace::{ai_label, channel_slug};
 use super::*;
 
 fn format_msg_time(ts_ms: u64) -> String {
@@ -214,18 +214,19 @@ impl Inbox {
         out
     }
 
-    /// Renders one persisted chat message as a Telegram / Zalo / Google Chat / Grok-bot bubble:
-    /// - Owner messages sit right-aligned in a warm accent bubble with timestamp + delivered dots.
-    /// - Teammate messages sit left-aligned with clickable human avatar, AI badge, role chip,
-    ///   and a 1-click "DM / Assign" shortcut in group rooms so task assignment stays private.
+    /// Renders one persisted chat message in exact 1:1 Grok Bot (`--sand-*`) iMessage/Messenger style:
+    /// - Owner bubbles sit right-aligned (`rounded 18px`, `#1C1C1C` in Group Chat or teammate's
+    ///   Bot-Tint color in 1-1 Private DM, crisp `#FFFFFF` text).
+    /// - Agent/CEO bubbles sit left-aligned in soft `#F1F1F1` (`--sand-fill-bubble-agent`, `rounded 18px`)
+    ///   with crisp `#1C1C1C` ink and vibrant solid circular bot avatar.
     pub(super) fn co_chat_msg_row(&self, room_id: &str, msg: &ChatMessage, m: &OfficeModel, cx: &mut Context<Self>) -> Div {
         let is_owner = msg.from_id == "owner";
         let is_system = msg.from_id == "system";
         let is_ceo = msg.from_id == FOUNDER_ID || msg.kind == "ceo";
         let is_dm = room_id.starts_with("dm-");
+        let dm_partner = room_id.strip_prefix("dm-").and_then(|pid| m.person(pid));
         let person = m.person(&msg.from_id);
-        let shirt = person.map(|p| p.shirt.as_str()).unwrap_or(if is_ceo { "#f5a524" } else { "#60a5fa" });
-        let name_tint = parse_hex_color(shirt, if is_ceo { HONEY } else { 0x60a5fa });
+        let shirt = person.map(|p| p.shirt.as_str()).unwrap_or(if is_ceo { "#1c1c1c" } else { "#1680f3" });
         let cli = person.map(|p| p.cli.as_str()).unwrap_or("claude");
         let (badge_tone, badge_word) = msg_badge(&msg.kind);
         let time_str = format_msg_time(msg.ts);
@@ -240,7 +241,7 @@ impl Inbox {
                     div()
                         .max_w(px(560.0))
                         .px(px(12.0))
-                        .py(px(5.0))
+                        .py(px(4.0))
                         .rounded_full()
                         .bg(white_at(0.05))
                         .child(text(META, INK_3).child(msg.text.clone())),
@@ -251,8 +252,9 @@ impl Inbox {
         let seq = msg.seq;
         let already_pinned = msg.pin_id.is_some();
 
-        // Owner message: right-aligned Grok-style solid dark-slate pill
+        // Owner bubble: right-aligned Grok Bot solid `#1C1C1C` (or Bot-Tinted color in 1-1 DM) + pure `#FFFFFF` text
         if is_owner {
+            let bubble_fill = dm_partner.map(|p| bot_tint_for(&p.name)).unwrap_or(USER_BUBBLE);
             let mut footer = div()
                 .flex()
                 .items_center()
@@ -269,7 +271,7 @@ impl Inbox {
                         .px(px(5.0))
                         .py(px(1.0))
                         .rounded(px(5.0))
-                        .hover(|h| h.bg(white_at(0.08)))
+                        .hover(|h| h.bg(white_at(0.06)))
                         .tooltip(tip("Pin as key decision (never lost on compaction)"))
                         .on_click(cx.listener(move |this, _, _, cx| this.co_pin_msg(&rid_pin, seq, KeyPointKind::Decision, cx)))
                         .child(text(META, INK_3).child("Pin")),
@@ -284,32 +286,30 @@ impl Inbox {
                 .flex()
                 .flex_col()
                 .items_end()
-                .gap(px(4.0))
+                .gap(px(3.0))
                 .pl(px(64.0))
                 .child(
                     div()
-                        .max_w(px(540.0))
-                        .px(px(16.0))
-                        .py(px(10.0))
-                        .rounded_tl(px(20.0))
-                        .rounded_tr(px(20.0))
-                        .rounded_bl(px(20.0))
-                        .rounded_br(px(6.0))
-                        .bg(c(USER_BUBBLE))
-                        .shadow(vec![ring(white_at(0.08))])
-                        .child(text(BODY, INK).child(msg.text.clone())),
+                        .max_w(px(520.0))
+                        .px(px(14.0))
+                        .py(px(8.0))
+                        .rounded_tl(px(R_BUBBLE))
+                        .rounded_tr(px(R_BUBBLE))
+                        .rounded_bl(px(R_BUBBLE))
+                        .rounded_br(px(5.0))
+                        .bg(c(bubble_fill))
+                        .child(text(BODY, 0xffffff).child(msg.text.clone())),
                 )
                 .child(footer);
         }
 
-        // CEO / Teammate message: Grok-style clean left-aligned editorial response
+        // Agent / CEO bubble: left-aligned soft `#F1F1F1` Grok Bot bubble (`rounded 18px`) + crisp `#1C1C1C` text
         let display_name = if is_ceo { "CEO".to_string() } else { msg.from_name.clone() };
         let sender_id_avatar = msg.from_id.clone();
         let can_dm = !is_dm && !is_ceo && m.person(&msg.from_id).is_some();
         let avatar_el = div()
             .id(SharedString::from(format!("co-av-{rid_pin}-{seq}")))
             .flex_none()
-            .pt(px(2.0))
             .when(can_dm, |d| {
                 d.cursor_pointer()
                     .tooltip(tip(format!("Open private DM with {display_name} to assign work")))
@@ -325,8 +325,9 @@ impl Inbox {
             .flex()
             .items_center()
             .flex_wrap()
-            .gap(px(8.0))
-            .child(text(ROW, if is_ceo { INK } else { name_tint }).font_weight(FontWeight::SEMIBOLD).child(display_name.clone()))
+            .gap(px(6.0))
+            .pl(px(4.0))
+            .child(text(META, INK_2).font_weight(FontWeight::MEDIUM).child(display_name.clone()))
             .child(text(META, INK_3).child(ai_label(cli)));
 
         if matches!(msg.kind.as_str(), "handoff" | "verdict" | "decision") {
@@ -336,24 +337,28 @@ impl Inbox {
             head = head.child(text(META, INK_3).child(time_str));
         }
         if let Some(pid) = &msg.pin_id {
-            head = head.child(div().px(px(6.0)).py(px(1.0)).rounded_full().bg(c(WORK).opacity(0.15)).child(text(META, WORK).child(format!("Pinned {pid}"))));
+            head = head.child(div().px(px(6.0)).py(px(1.0)).rounded_full().bg(c(WORK).opacity(0.14)).child(text(META, WORK).child(format!("Pinned {pid}"))));
         }
 
-        let mut body_col = div()
-            .flex_1()
-            .min_w_0()
+        let mut bubble = div()
+            .max_w(px(560.0))
+            .px(px(14.0))
+            .py(px(8.0))
+            .rounded_tl(px(R_BUBBLE))
+            .rounded_tr(px(R_BUBBLE))
+            .rounded_br(px(R_BUBBLE))
+            .rounded_bl(px(5.0))
+            .bg(c(AGENT_BUBBLE))
             .flex()
             .flex_col()
-            .items_start()
             .gap(px(6.0))
-            .child(head)
-            .child(div().w_full().max_w(px(660.0)).child(text(BODY, INK).child(msg.text.clone())));
+            .child(text(BODY, INK).child(msg.text.clone()));
 
         if let Some(art) = &msg.artifact {
             let art_path = art.clone();
             let author = display_name.clone();
             let floor_dir = self.co_active_floor(m).map(|f| f.dir.clone());
-            body_col = body_col.child(
+            bubble = bubble.child(
                 card()
                     .p(px(S2))
                     .bg(c(RAISED))
@@ -376,7 +381,7 @@ impl Inbox {
             );
         }
 
-        let mut actions = div().flex().items_center().gap(px(6.0)).pt(px(2.0));
+        let mut actions = div().flex().items_center().gap(px(6.0)).pl(px(4.0));
         if can_dm {
             let dm_target = msg.from_id.clone();
             let dm_name = display_name.clone();
@@ -384,17 +389,17 @@ impl Inbox {
                 div()
                     .id(SharedString::from(format!("co-dm-btn-{rid_pin}-{seq}")))
                     .cursor_pointer()
-                    .px(px(8.0))
-                    .py(px(2.0))
+                    .px(px(7.0))
+                    .py(px(1.0))
                     .rounded_full()
-                    .hover(|h| h.bg(white_at(0.08)))
-                    .tooltip(tip(format!("Message {dm_name} privately to assign a task")))
+                    .hover(|h| h.bg(white_at(0.07)))
+                    .tooltip(tip(format!("Open private DM with {dm_name} to assign work")))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.company.solo_mode = false;
                         this.company.composer_mode = ComposerMode::Chat;
                         this.co_set_center(CenterView::Agent(dm_target.clone()), cx);
                     }))
-                    .child(text(META, INK_3).child(format!("DM {dm_name}"))),
+                    .child(text(META, REVIEW).child(format!("DM {dm_name}"))),
             );
         }
         if !already_pinned {
@@ -402,10 +407,10 @@ impl Inbox {
                 div()
                     .id(SharedString::from(format!("co-pin-m-{rid_pin}-{seq}")))
                     .cursor_pointer()
-                    .px(px(7.0))
-                    .py(px(2.0))
+                    .px(px(6.0))
+                    .py(px(1.0))
                     .rounded_full()
-                    .hover(|h| h.bg(white_at(0.08)))
+                    .hover(|h| h.bg(white_at(0.07)))
                     .tooltip(tip("Pin as key decision (never lost on compaction)"))
                     .on_click(cx.listener(move |this, _, _, cx| this.co_pin_msg(&rid_pin, seq, KeyPointKind::Decision, cx)))
                     .child(text(META, INK_3).child("Pin")),
@@ -415,34 +420,45 @@ impl Inbox {
         div()
             .w_full()
             .flex()
-            .items_start()
-            .gap(px(12.0))
-            .pr(px(24.0))
+            .items_end()
+            .gap(px(8.0))
+            .pr(px(48.0))
             .child(avatar_el)
-            .child(body_col.when(can_dm || !already_pinned, |d| d.child(actions)))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .items_start()
+                    .gap(px(3.0))
+                    .when(!is_dm, |d| d.child(head))
+                    .child(bubble)
+                    .when(can_dm || !already_pinned, |d| d.child(actions)),
+            )
     }
 
-    /// Grok-style sleek typing pill shown while a teammate is working (zero raw CLI junk).
+    /// Exact Grok Bot (`sand-message-typing`) iMessage-style 3-dot bouncing typing bubble on `#F1F1F1`.
     pub(super) fn co_live_agent_bubble(&self, person: &OfficePerson, cx: &mut Context<Self>) -> Option<Div> {
         if person.state != OfficeState::Working {
             return None;
         }
         let is_ceo = person.rank == Rank::Founder;
         let label = if is_ceo { "CEO".to_string() } else { person.name.clone() };
-        let tone = if is_ceo { INK } else { WORK };
         let pid_trace = person.id.clone();
 
         let pill = div()
             .px(px(14.0))
-            .py(px(8.0))
-            .rounded_full()
-            .bg(c(RAISED))
-            .shadow(vec![ring(line_control())])
+            .py(px(10.0))
+            .rounded_tl(px(R_BUBBLE))
+            .rounded_tr(px(R_BUBBLE))
+            .rounded_br(px(R_BUBBLE))
+            .rounded_bl(px(5.0))
+            .bg(c(AGENT_BUBBLE))
             .flex()
             .items_center()
             .gap(px(8.0))
-            .child(co_typing_dots(tone, 5.5))
-            .child(text(META, INK_2).child(format!("{label} is thinking...")))
+            .child(co_typing_dots(INK_3, 6.5))
             .child(
                 div()
                     .id(SharedString::from(format!("co-live-tr-{}", person.id)))
@@ -451,6 +467,7 @@ impl Inbox {
                     .py(px(1.0))
                     .rounded_full()
                     .hover(|h| h.bg(white_at(0.08)))
+                    .tooltip(tip(format!("{label} is thinking — click to inspect live trace")))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.company.right_open = true;
                         this.company.right_panel = RightPanel::Trace { person_id: pid_trace.clone() };
@@ -463,8 +480,8 @@ impl Inbox {
             div()
                 .w_full()
                 .flex()
-                .items_center()
-                .gap(px(12.0))
+                .items_end()
+                .gap(px(8.0))
                 .child(self.co_avatar(&label, &person.shirt, &person.cli, is_ceo, 30.0))
                 .child(pill),
         )
@@ -735,6 +752,8 @@ impl Inbox {
             ComposerMode::Chat => "Send (Enter)",
         };
 
+        let cta_color = active_agent.map(|p| bot_tint_for(&p.name)).unwrap_or(USER_BUBBLE);
+
         let bottom_bar = div()
             .flex()
             .items_center()
@@ -754,7 +773,7 @@ impl Inbox {
                             .gap(px(2.0))
                             .p(px(2.0))
                             .rounded_full()
-                            .bg(white_at(0.04))
+                            .bg(white_at(0.05))
                             .child(mode_chip("co-mode-chat", "Chat", mode == ComposerMode::Chat).on_click(cx.listener(|this, _, _, cx| {
                                 this.company.composer_mode = ComposerMode::Chat;
                                 this.company.solo_mode = false;
@@ -782,8 +801,8 @@ impl Inbox {
                                 .rounded_full()
                                 .flex()
                                 .items_center()
-                                .bg(if pin_active.is_some() { c(WORK).opacity(0.18) } else { white_at(0.04) })
-                                .hover(|h| h.bg(white_at(0.1)))
+                                .bg(if pin_active.is_some() { c(WORK).opacity(0.14) } else { white_at(0.05) })
+                                .hover(|h| h.bg(white_at(0.10)))
                                 .tooltip(tip("Pin this message into Key Points so it is never forgotten"))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.company.pin_next = match this.company.pin_next {
@@ -808,30 +827,30 @@ impl Inbox {
                         div()
                             .id("co-send")
                             .cursor_pointer()
-                            .size(px(34.0))
+                            .size(px(32.0))
                             .rounded_full()
                             .flex()
                             .items_center()
                             .justify_center()
-                            .bg(if primary { c(0xffffff) } else { white_at(0.08) })
+                            .bg(if primary { c(cta_color) } else { white_at(0.14) })
                             .text_size(px(16.0))
                             .font_weight(FontWeight::BOLD)
-                            .text_color(if primary { c(0x000000) } else { c(INK_3) })
-                            .hover(move |h| if primary { h.bg(c(0xe4e4e7)) } else { h.bg(white_at(0.14)) })
+                            .text_color(c(0xffffff))
+                            .hover(move |h| if primary { h.bg(c(cta_color).opacity(0.85)) } else { h.bg(white_at(0.22)) })
                             .tooltip(tip(send_tip))
                             .on_click(cx.listener(|this, _, window, cx| this.co_submit_composer(window, cx)))
                             .child("\u{2191}"),
                     ),
             );
 
-        // Grok floating pill composer centered at the bottom of the canvas
+        // Exact Grok Bot white floating pill composer (`rounded 24px`, `#FFFFFF`, crisp hairline + soft shadow)
         Some(
             div()
                 .flex_none()
                 .w_full()
                 .px(px(S6))
-                .pt(px(6.0))
-                .pb(px(14.0))
+                .pt(px(4.0))
+                .pb(px(16.0))
                 .child(
                     div()
                         .w_full()
@@ -845,9 +864,9 @@ impl Inbox {
                             div()
                                 .w_full()
                                 .px(px(16.0))
-                                .pt(px(12.0))
-                                .pb(px(10.0))
-                                .rounded(px(22.0))
+                                .pt(px(11.0))
+                                .pb(px(9.0))
+                                .rounded(px(24.0))
                                 .bg(c(RAISED))
                                 .shadow(vec![ring(line_control()), lift()])
                                 .flex()

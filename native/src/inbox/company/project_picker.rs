@@ -9,7 +9,7 @@ use super::model::{OfficeFloor, OfficeModel, OfficeState};
 use super::workspace::person_initials;
 use super::*;
 
-const RAIL_TILE_PALETTE: [u32; 6] = [0x60a5fa, 0x34d399, 0xf5a524, 0xa78bfa, 0xfb7185, 0x38bdf8];
+const RAIL_TILE_PALETTE: [u32; 7] = [0x1680f3, 0x10ab61, 0x8351e4, 0xee620d, 0xe52f8b, 0x10a693, 0xe72e3b];
 
 fn project_accent(name: &str) -> u32 {
     let mut h: usize = 5381;
@@ -25,16 +25,15 @@ impl Inbox {
         m.floors.first()
     }
 
-    /// Far-left slim vertical Project Switcher Rail (50px): 1 tile = 1 isolated Project Team.
+    /// Far-left slim vertical Project Switcher Rail (48px, `#EFEFEF`): 1 tile = 1 isolated Project Team.
     pub(super) fn co_project_rail(&self, cx: &mut Context<Self>) -> AnyElement {
         let active_dir = self.co_active_dir();
         let mut rail = div()
             .id("co-project-rail")
             .flex_none()
-            .w(px(50.0))
+            .w(px(48.0))
             .py(px(12.0))
-            .pb(px(DOCK_H))
-            .bg(c(GROUND))
+            .bg(c(0xeeeeee))
             .border_r_1()
             .border_color(line())
             .flex()
@@ -79,11 +78,12 @@ impl Inbox {
                             .id(SharedString::from(format!("co-prail-{idx}")))
                             .relative()
                             .size(px(34.0))
-                            .rounded(px(if selected { 10.0 } else { 12.0 }))
-                            .bg(c(accent).opacity(if selected { 0.24 } else { 0.10 }))
-                            .shadow(vec![ring(if selected { white_at(0.32) } else { white_at(0.06) })])
+                            .rounded(px(if selected { 10.0 } else { 17.0 }))
+                            .bg(c(accent))
+                            .opacity(if selected { 1.0 } else { 0.72 })
+                            .shadow(vec![ring(if selected { c(INK).opacity(0.28) } else { hsla(0.0, 0.0, 0.0, 0.0) })])
                             .cursor_pointer()
-                            .hover(|h| h.bg(c(accent).opacity(0.28)))
+                            .hover(|h| h.opacity(1.0))
                             .tooltip(tip(tip_text))
                             .on_click(cx.listener(move |this, _, _, cx| this.co_switch_project(dir_click.clone(), cx)))
                             .flex()
@@ -91,7 +91,7 @@ impl Inbox {
                             .justify_center()
                             .text_size(px(12.0))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(c(INK))
+                            .text_color(c(0xffffff))
                             .child(init)
                             .when(working > 0, |tile| {
                                 tile.child(

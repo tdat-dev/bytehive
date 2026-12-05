@@ -71,19 +71,15 @@ impl Inbox {
                 .flex_1()
                 .min_w_0()
                 .min_h_0()
-                .mb(px(DOCK_H))
-                .mx(px(16.0))
                 .p(px(S6))
-                .rounded(px(R_PANEL))
-                .bg(c(PANEL))
-                .shadow(vec![ring(line())])
+                .bg(c(GROUND))
                 .flex()
                 .flex_col()
                 .items_center()
                 .justify_center()
                 .gap(px(S3))
                 .child(text(PAGE, INK).child("One Project, One Dedicated Team"))
-                .child(text(LEAD, INK_2).child("Each project folder gets its own isolated CEO, specialist squad, Team Brain, channels, and missions."))
+                .child(text(LEAD, INK_2).child("Open a project folder to start its own Grok Bot-style team chat and roster."))
                 .child(button("co-empty-open-proj", "+ Open Project Folder", Btn::Primary, false, false).on_click(cx.listener(|this, _, window, cx| this.co_pick_project(window, cx))))
                 .into_any_element()
         } else {
@@ -91,21 +87,20 @@ impl Inbox {
             TeamTab::Studio => self.co_studio(roles, window, cx),
             TeamTab::Brain => self.co_brain(window, cx),
             TeamTab::Workspace => {
-                let panel = || div().flex().flex_col().min_h_0().mb(px(DOCK_H)).rounded(px(R_PANEL)).bg(c(PANEL)).shadow(vec![ring(line())]).overflow_hidden();
                 let left_and_center: AnyElement = match &snap.model {
                     Some(m) => self.co_workspace(m, &missions, &roles, &rooms, compact, cx),
                     None => div()
                         .flex_1()
                         .min_w_0()
+                        .bg(c(GROUND))
                         .flex()
                         .items_center()
                         .justify_center()
-                        .mb(px(DOCK_H))
                         .child(text(BODY, INK_2).child(snap.note.clone().unwrap_or_else(|| words::STARTING.into())))
                         .into_any_element(),
                 };
                 let inspecting = !matches!(self.company.right_panel, RightPanel::Decisions);
-                // Grok focus layout: keep the right rail collapsed when empty so the chat canvas breathes.
+                // Exact Grok Bot Info Pane (`320px`, `#FCFCFC`, closed by default).
                 let show_right = inspecting || self.company.right_open || needs > 0;
                 let mut row = div().flex().flex_1().min_w_0().min_h_0().child(left_and_center);
                 if show_right {
@@ -115,8 +110,8 @@ impl Inbox {
                         .items_center()
                         .justify_between()
                         .gap(px(4.0))
+                        .h(px(48.0))
                         .px(px(S3))
-                        .py(px(10.0))
                         .border_b_1()
                         .border_color(line())
                         .child(
@@ -124,7 +119,7 @@ impl Inbox {
                                 .flex()
                                 .items_center()
                                 .gap(px(4.0))
-                                .child(button("co-rt-dec", if needs > 0 { format!("Decisions ({needs})") } else { "Decisions".into() }, if !inspecting { Btn::Primary } else { Btn::Secondary }, true, false).on_click(cx.listener(|this, _, _, cx| {
+                                .child(button("co-rt-dec", if needs > 0 { format!("Decisions ({needs})") } else { "Details".into() }, if !inspecting { Btn::Primary } else { Btn::Secondary }, true, false).on_click(cx.listener(|this, _, _, cx| {
                                     this.company.right_panel = RightPanel::Decisions;
                                     cx.notify();
                                 })))
@@ -134,19 +129,31 @@ impl Inbox {
                             div()
                                 .id("co-rt-hide")
                                 .cursor_pointer()
-                                .px(px(7.0))
-                                .py(px(2.0))
-                                .rounded(px(6.0))
+                                .size(px(26.0))
+                                .rounded_full()
+                                .flex()
+                                .items_center()
+                                .justify_center()
                                 .hover(|h| h.bg(white_at(0.08)))
-                                .tooltip(tip("Close panel"))
+                                .tooltip(tip("Close Info Pane"))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.company.right_open = false;
                                     this.company.right_panel = RightPanel::Decisions;
                                     cx.notify();
                                 }))
-                                .child(text(META, INK_3).child("x")),
+                                .child(text(META, INK_2).child("x")),
                         );
-                    let mut side = panel().flex_none().w(px(rail_w)).mr(px(14.0)).ml(px(10.0)).child(right_tabs);
+                    let mut side = div()
+                        .flex()
+                        .flex_col()
+                        .flex_none()
+                        .w(px(rail_w))
+                        .min_h_0()
+                        .bg(c(CHROME))
+                        .border_l_1()
+                        .border_color(line())
+                        .overflow_hidden()
+                        .child(right_tabs);
                     if inspecting
                         && let Some(m) = &snap.model
                     {
@@ -197,7 +204,7 @@ impl Inbox {
                     None => text(BODY, INK_2).p(px(S4)).child(snap.note.clone().unwrap_or_else(|| words::STARTING.into())).into_any_element(),
                 };
                 let job_box = self.co_job_box(snap.model.as_ref(), compact, cx);
-                let panel = || div().flex().flex_col().min_h_0().mb(px(DOCK_H)).rounded(px(R_PANEL)).bg(c(PANEL)).shadow(vec![ring(line())]).overflow_hidden();
+                let panel = || div().flex().flex_col().min_h_0().my(px(S3)).rounded(px(R_PANEL)).bg(c(PANEL)).shadow(vec![ring(line())]).overflow_hidden();
                 let mut stage = panel().relative().flex_1().min_w_0().ml(px(12.0)).child(div().flex_1().min_h_0().child(floors));
                 let mut side = panel().flex_none().w(px(rail_w)).mx(px(16.0));
                 let rail = self.co_rail(&snap, compact, cx).p(px(S4)).flex_1().min_h_0();
@@ -253,7 +260,6 @@ impl Inbox {
             )
             .child(self.co_bar(needs, at_floor, cx))
             .child(main_row)
-            .child(self.dock(cx))
             .children(confirm)
             .into_any_element()
     }
@@ -319,9 +325,10 @@ impl Inbox {
             .flex_none()
             .items_center()
             .justify_between()
-            .h(px(52.0))
-            .pl(px(14.0))
+            .h(px(44.0))
+            .pl(px(12.0))
             .pr(px(4.0))
+            .bg(c(CHROME))
             .border_b_1()
             .border_color(line())
             .window_control_area(WindowControlArea::Drag)
@@ -329,7 +336,7 @@ impl Inbox {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(10.0))
+                    .gap(px(8.0))
                     .min_w_0()
                     .when(active_tab == TeamTab::Workspace, |d| {
                         d.child(
@@ -337,14 +344,14 @@ impl Inbox {
                                 .id("co-toggle-sidebar")
                                 .occlude()
                                 .cursor_pointer()
-                                .size(px(30.0))
+                                .size(px(28.0))
                                 .rounded(px(8.0))
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .bg(if sidebar_hidden { white_at(0.08) } else { white_at(0.03) })
-                                .hover(|h| h.bg(white_at(0.1)))
-                                .tooltip(tip(if sidebar_hidden { "Show sidebar" } else { "Focus mode (hide sidebar)" }))
+                                .bg(if sidebar_hidden { white_at(0.08) } else { white_at(0.0) })
+                                .hover(|h| h.bg(white_at(0.08)))
+                                .tooltip(tip(if sidebar_hidden { "Show sidebar" } else { "Collapse sidebar" }))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.company.sidebar_hidden = !this.company.sidebar_hidden;
                                     cx.notify();
@@ -363,7 +370,7 @@ impl Inbox {
                                     .occlude()
                                     .flex_none()
                                     .cursor_pointer()
-                                    .text_size(px(15.0))
+                                    .text_size(px(14.0))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(c(INK_2))
                                     .hover(|d| d.text_color(c(INK)))
@@ -371,14 +378,14 @@ impl Inbox {
                                     .on_click(cx.listener(|this, _, _, cx| this.co_level(crate::office3d::layout::Level::Building, cx)))
                                     .child(words::COMPANY),
                             )
-                            .child(div().flex_none().px(px(8.0)).text_color(c(INK_3)).child("\u{203a}"))
+                            .child(div().flex_none().px(px(6.0)).text_color(c(INK_3)).child("\u{203a}"))
                             .child(text(ROW, INK).truncate().child(name)),
                         None => div()
                             .flex()
                             .items_center()
-                            .gap(px(8.0))
+                            .gap(px(6.0))
                             .min_w_0()
-                            .child(text(TITLE, INK).truncate().child(proj_label)),
+                            .child(text(ROW, INK).font_weight(FontWeight::SEMIBOLD).truncate().child(proj_label)),
                     }),
             )
             .child(
@@ -386,16 +393,15 @@ impl Inbox {
                     .flex()
                     .items_center()
                     .gap(px(8.0))
-                    .mr(px(148.0))
+                    .mr(px(144.0))
                     .child(
                         div()
                             .flex()
                             .items_center()
                             .gap(px(2.0))
-                            .p(px(3.0))
+                            .p(px(2.0))
                             .rounded_full()
-                            .bg(c(PANEL))
-                            .shadow(vec![ring(line())])
+                            .bg(white_at(0.05))
                             .child(tab_pill("co-tab-ws", "Chat", TeamTab::Workspace))
                             .child(tab_pill("co-tab-studio", "Team", TeamTab::Studio))
                             .child(tab_pill("co-tab-brain", "Brain", TeamTab::Brain))
@@ -410,19 +416,18 @@ impl Inbox {
                                 .flex()
                                 .items_center()
                                 .gap(px(6.0))
-                                .h(px(30.0))
+                                .h(px(28.0))
                                 .px(px(11.0))
                                 .rounded_full()
                                 .bg(if needs > 0 {
-                                    c(HONEY).opacity(0.18)
+                                    c(HONEY).opacity(0.16)
                                 } else if right_on {
-                                    white_at(0.1)
+                                    white_at(0.10)
                                 } else {
-                                    white_at(0.04)
+                                    white_at(0.05)
                                 })
-                                .shadow(vec![ring(if needs > 0 { c(HONEY).opacity(0.5) } else { line() })])
-                                .hover(|h| h.bg(white_at(0.12)))
-                                .tooltip(tip("Toggle Decisions & Inspector panel"))
+                                .hover(|h| h.bg(white_at(0.11)))
+                                .tooltip(tip("Toggle Info & Decisions pane"))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.company.right_open = !this.company.right_open;
                                     if !this.company.right_open {
@@ -431,10 +436,10 @@ impl Inbox {
                                     cx.notify();
                                 }))
                                 .when(needs > 0, |pill| pill.child(div().size(px(6.5)).rounded_full().bg(c(HONEY))))
-                                .child(text(META, if needs > 0 { HONEY } else { INK_2 }).child(if needs > 0 { format!("{needs} pending") } else { "Decisions".into() })),
+                                .child(text(META, if needs > 0 { HONEY } else { INK_2 }).child(if needs > 0 { format!("{needs} pending") } else { "Details".into() })),
                         )
                     }),
             )
-            .child(div().absolute().top_0().right_0().child(chrome::window_buttons()))
+            .child(div().absolute().top_0().right_0().child(chrome::window_buttons_light()))
     }
 }

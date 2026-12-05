@@ -28,6 +28,29 @@ pub(super) fn window_buttons() -> Div {
         .child(button("x", WindowControlArea::Close, "win-close", true))
 }
 
+/// Crisp light-mode Windows caption buttons for the Grok Bot (#FFFFFF / #FCFCFC) Team Workspace.
+pub(super) fn window_buttons_light() -> Div {
+    let button = |name: &'static str, area: WindowControlArea, id: &'static str, close: bool| {
+        div()
+            .id(id)
+            .occlude()
+            .w(px(46.0))
+            .h(px(38.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .window_control_area(area)
+            .when(close, |b| b.hover(|b| b.bg(color(0xe81123))))
+            .when(!close, |b| b.hover(|b| b.bg(hsla(0.0, 0.0, 0.11, 0.08))))
+            .child(icon(name, 14.0, color(0x1c1c1c)))
+    };
+    div()
+        .flex()
+        .child(button("minus", WindowControlArea::Min, "win-min", false))
+        .child(button("square", WindowControlArea::Max, "win-max", false))
+        .child(button("x", WindowControlArea::Close, "win-close", true))
+}
+
 impl Inbox {
     pub(super) fn top_bar(&self, view: &View, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let stopped = view.statuses.iter().filter(|s| s.state == State::Stopped).count();

@@ -192,6 +192,7 @@ impl Inbox {
         self.menu = None;
         self.popup = None;
         crate::keys::set_active(false);
+        gpui_kit::component::theme::Theme::change(gpui_kit::component::theme::ThemeMode::Light, None, cx);
         self.company.open = true;
         self.company.desk = None;
         if self.company.ask.is_none() {
@@ -212,6 +213,7 @@ impl Inbox {
         if self.fleet.seats.is_empty() {
             return;
         }
+        gpui_kit::component::theme::Theme::change(gpui_kit::component::theme::ThemeMode::Dark, None, cx);
         self.company.open = false;
         self.company.menu = None;
         self.company.confirm = None;
