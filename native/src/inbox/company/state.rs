@@ -109,6 +109,10 @@ pub(in crate::inbox) struct CompanyUi {
     pub ai_picker: Option<String>,
     /// Subtle overflow "..." menu in the room header (Wake, Trace, Debug Console).
     pub room_menu: bool,
+    /// Grok-style collapsible left channel/DM sidebar.
+    pub sidebar_hidden: bool,
+    /// Whether the Right Decisions/Inspector rail is explicitly pinned open (auto-hides when empty).
+    pub right_open: bool,
     /// Dual-surface right rail: Decisions vs Artifact/Trace Inspector.
     pub right_panel: RightPanel,
     /// Expanded collapsible receipt/trace cards in the conversation feed.

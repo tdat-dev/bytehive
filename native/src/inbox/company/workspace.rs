@@ -23,7 +23,7 @@ use super::state::{CenterView, ComposerMode, RightPanel};
 use super::words::*;
 use super::*;
 
-const SIDE_W: f32 = 256.0;
+const SIDE_W: f32 = 244.0;
 
 struct SquadPreset {
     id: &'static str,
@@ -350,7 +350,7 @@ impl Inbox {
         box_div
     }
 
-    /// Center + Left columns of the Team Agents Workspace.
+    /// Center + collapsible Left Sidebar of the Grok-style Team Workspace.
     pub(super) fn co_workspace(
         &mut self,
         m: &OfficeModel,
@@ -361,21 +361,15 @@ impl Inbox {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         self.co_ensure_installed_clis();
-        let sidebar = self.co_sidebar(m, missions, roles, rooms, cx);
         let center = self.co_center(m, missions, roles, rooms, compact, cx);
-        div()
-            .flex()
-            .flex_1()
-            .min_w_0()
-            .min_h_0()
-            .gap(px(S3))
-            .ml(px(S3))
-            .child(sidebar)
-            .child(center)
-            .into_any_element()
+        let mut row = div().flex().flex_1().min_w_0().min_h_0();
+        if !self.company.sidebar_hidden {
+            row = row.child(self.co_sidebar(m, missions, roles, rooms, cx));
+        }
+        row.child(center).into_any_element()
     }
 
-    /// Left Sidebar: Active Project Switcher + Channels (#team-hq, #<project>, #mission-...) + TEAM + Quick Ask.
+    /// Clean Grok-style Left Sidebar: Project header, Channels, Direct Messages, and Quick Ask.
     fn co_sidebar(
         &self,
         m: &OfficeModel,
@@ -388,14 +382,15 @@ impl Inbox {
             .id("co-team-sidebar")
             .flex_none()
             .w(px(SIDE_W))
-            .mb(px(DOCK_H))
-            .p(px(S3))
-            .rounded(px(R_PANEL))
+            .pb(px(DOCK_H))
+            .px(px(12.0))
+            .pt(px(12.0))
             .bg(c(PANEL))
-            .shadow(vec![ring(line())])
+            .border_r_1()
+            .border_color(line())
             .flex()
             .flex_col()
-            .gap(px(S3))
+            .gap(px(14.0))
             .overflow_y_scroll();
 
         // 0. Clean Single-Project Switcher (replaces truncated comma-joined header)
@@ -409,18 +404,18 @@ impl Inbox {
             .flex()
             .flex_col()
             .gap(px(2.0))
-            .child(text(META, INK_3).px(px(S1)).child("GROUP CHANNELS"))
+            .child(text(META, INK_3).px(px(8.0)).pb(px(2.0)).child("Channels"))
             .child(
                 div()
                     .id("co-ch-hq")
                     .flex()
                     .items_center()
                     .justify_between()
-                    .px(px(S2))
+                    .px(px(10.0))
                     .py(px(7.0))
                     .rounded(px(9.0))
                     .cursor_pointer()
-                    .when(hq_selected, |s| s.bg(c(RAISED)).shadow(vec![ring(line())]))
+                    .when(hq_selected, |s| s.bg(white_at(0.08)))
                     .when(!hq_selected, |s| s.hover(|h| h.bg(white_at(0.04))))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.company.solo_mode = false;
@@ -522,16 +517,16 @@ impl Inbox {
         }
         col = col.child(ch_list);
 
-        // 2. DIRECT MESSAGES · ASSIGN WORK (strictly this project's isolated team)
+        // 2. Direct Messages (strictly this project's isolated team)
         let adding = self.company.adding_specialist;
-        let mut dir = div().flex().flex_col().gap(px(6.0)).child(
+        let mut dir = div().flex().flex_col().gap(px(4.0)).child(
             div()
                 .flex()
                 .items_center()
                 .justify_between()
                 .gap(px(4.0))
-                .px(px(S1))
-                .child(text(META, INK_3).child("DIRECT MESSAGES · ASSIGN"))
+                .px(px(8.0))
+                .child(text(META, INK_3).child("Direct Messages"))
                 .child(button("co-toggle-hire", if adding { "Done" } else { "+ Hire" }, Btn::Secondary, true, false).on_click(cx.listener(|this, _, _, cx| {
                     this.company.adding_specialist = !this.company.adding_specialist;
                     this.company.ai_picker = None;
@@ -846,10 +841,8 @@ impl Inbox {
             .flex_1()
             .min_w_0()
             .min_h_0()
-            .mb(px(DOCK_H))
-            .rounded(px(R_PANEL))
-            .bg(c(PANEL))
-            .shadow(vec![ring(line())])
+            .pb(px(DOCK_H))
+            .bg(c(GROUND))
             .overflow_hidden()
             .flex()
             .flex_col()
@@ -859,17 +852,14 @@ impl Inbox {
             .into_any_element()
     }
 
-    /// Subtle live presence / typing bar above the composer when any teammate is actively working.
+    /// Subtle Grok-style centered live typing strip above the floating composer.
     fn co_live_presence_bar(&self, m: &OfficeModel) -> Option<Div> {
         let active: Vec<String> = m
             .everyone()
             .filter(|p| p.state == OfficeState::Working)
             .map(|p| {
-                let who = if p.rank == Rank::Founder { "CEO".to_string() } else { format!("{} ({})", p.name, p.title) };
-                match &p.doing {
-                    Some(d) => format!("{who}: {d}"),
-                    None => format!("{who} is working..."),
-                }
+                let who = if p.rank == Rank::Founder { "CEO".to_string() } else { p.name.clone() };
+                format!("{who} is thinking")
             })
             .collect();
         if active.is_empty() {
@@ -878,24 +868,29 @@ impl Inbox {
         Some(
             div()
                 .flex_none()
-                .flex()
-                .items_center()
-                .gap(px(8.0))
-                .px(px(S4))
-                .py(px(6.0))
-                .border_t_1()
-                .border_color(line())
-                .bg(c(WORK).opacity(0.06))
-                .child(co_typing_dots(WORK, 5.0))
-                .child(text(META, INK_2).truncate().child(active.join("  ·  "))),
+                .w_full()
+                .px(px(S6))
+                .pb(px(2.0))
+                .child(
+                    div()
+                        .w_full()
+                        .max_w(px(CHAT_COL_W))
+                        .mx_auto()
+                        .px(px(12.0))
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(co_typing_dots(WORK, 4.5))
+                        .child(text(META, INK_3).truncate().child(active.join("  ·  "))),
+                ),
         )
     }
 
-    /// # team-hq: The shared human team group chat led by the CEO.
+    /// # team-hq: Grok-style centered team discussion canvas led by the CEO.
     fn co_team_hq(&self, m: &OfficeModel, missions: &BTreeMap<String, MissionState>, rooms: &BTreeMap<String, ChatRoom>, cx: &mut Context<Self>) -> AnyElement {
         let ceo_cli = m.founder.as_ref().map(|f| f.cli.clone()).unwrap_or_else(|| self.co_preferred_cli());
-        let ceo_shirt = m.founder.as_ref().map(|f| f.shirt.clone()).unwrap_or_else(|| "#f5a524".into());
         let active_floor = self.co_active_floor(m);
+        let proj_name = active_floor.map(|f| f.name.clone()).unwrap_or_else(|| "your project".into());
         let specialists: Vec<&OfficePerson> = active_floor
             .map(|f| f.people.iter().collect())
             .unwrap_or_else(|| m.floors.iter().flat_map(|f| f.people.iter()).collect());
@@ -905,34 +900,23 @@ impl Inbox {
         let hq_room = rooms.get(HQ_ROOM);
         let pin_count = hq_room.map(|r| r.active_key_points().len()).unwrap_or(0);
 
-        // Room Header
+        // Minimal Grok Room Header (1 clean row)
         let header = div()
             .flex_none()
             .flex()
             .items_center()
             .justify_between()
             .gap(px(S2))
-            .px(px(S4))
-            .py(px(12.0))
-            .border_b_1()
-            .border_color(line())
+            .h(px(48.0))
+            .px(px(S6))
             .child(
                 div()
                     .flex()
-                    .flex_col()
+                    .items_center()
+                    .gap(px(8.0))
                     .min_w_0()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(6.0))
-                            .child(text(TITLE, HONEY).child("#"))
-                            .child(text(TITLE, INK).child("team-hq"))
-                            .when_some(active_floor, |d, fl| {
-                                d.child(div().px(px(7.0)).py(px(1.0)).rounded_full().bg(white_at(0.06)).child(text(META, INK_2).child(fl.name.clone())))
-                            }),
-                    )
-                    .child(text(META, INK_3).truncate().child("Team group discussion · @mention teammates to chime in · Click a teammate to DM & assign work privately")),
+                    .child(text(ROW, INK_3).child("#"))
+                    .child(text(ROW, INK).font_weight(FontWeight::SEMIBOLD).child("team-hq")),
             )
             .child(
                 div()
@@ -943,7 +927,7 @@ impl Inbox {
                         d.child(
                             button(
                                 "co-hq-pins-btn",
-                                format!("Key Points ({pin_count})"),
+                                format!("Pins ({pin_count})"),
                                 if !self.company.pins_hidden { Btn::Primary } else { Btn::Secondary },
                                 true,
                                 false,
@@ -963,7 +947,7 @@ impl Inbox {
                             .h(px(28.0))
                             .px(px(9.0))
                             .rounded_full()
-                            .bg(white_at(0.05))
+                            .bg(white_at(0.04))
                             .hover(|h| h.bg(white_at(0.1)))
                             .flex()
                             .items_center()
@@ -978,19 +962,17 @@ impl Inbox {
 
         let pins_strip = self.co_key_points_strip(HQ_ROOM, hq_room, cx);
 
-        // Main scrollable human conversation timeline
-        let mut feed = div()
-            .id("co-hq-scroll")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .p(px(S4))
+        // Centered Grok reading column (max 760px, generous spacing)
+        let mut col = div()
+            .w_full()
+            .max_w(px(CHAT_COL_W))
+            .mx_auto()
             .flex()
             .flex_col()
-            .gap(px(S3));
+            .gap(px(18.0));
 
         if header_picker {
-            feed = feed.child(self.co_ai_popover(
+            col = col.child(self.co_ai_popover(
                 "co-hdr-ceo-pop",
                 &ceo_cli,
                 true,
@@ -1000,7 +982,7 @@ impl Inbox {
         }
 
         if menu_open {
-            feed = feed.child(
+            col = col.child(
                 card()
                     .p(px(S2))
                     .flex_row()
@@ -1008,6 +990,7 @@ impl Inbox {
                     .items_center()
                     .gap(px(8.0))
                     .child(button("co-hq-trace", "Inspect CEO Trace", Btn::Secondary, true, false).on_click(cx.listener(|this, _, _, cx| {
+                        this.company.right_open = true;
                         this.company.right_panel = RightPanel::Trace { person_id: FOUNDER_ID.into() };
                         this.company.room_menu = false;
                         cx.notify();
@@ -1021,12 +1004,10 @@ impl Inbox {
             );
         }
 
-        // Connect project callout if no folder yet
         if m.floors.is_empty() {
-            feed = feed.child(
+            col = col.child(
                 card()
-                    .bg(c(HONEY).opacity(0.08))
-                    .shadow(vec![ring(c(HONEY).opacity(0.35))])
+                    .bg(c(RAISED))
                     .flex_row()
                     .items_center()
                     .justify_between()
@@ -1035,78 +1016,77 @@ impl Inbox {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .child(text(ROW, INK).child("Connect a project folder to invite your team in"))
-                            .child(text(META, INK_2).child("Every specialist collaborates inside your repo using isolated worktrees and structured handoffs.")),
+                            .child(text(ROW, INK).child("Connect a project folder"))
+                            .child(text(META, INK_3).child("Each folder gets its own isolated team and chat history.")),
                     )
                     .child(button("co-connect-first", "Connect Folder", Btn::Primary, false, false).on_click(cx.listener(|this, _, window, cx| this.co_pick_project(window, cx)))),
             );
         }
 
-        // Pinned latest active mission pipeline right inside #team-hq
         if let Some(ms) = missions.values().next_back() {
-            feed = feed.child(self.co_pinned_pipeline(ms, m, cx));
+            col = col.child(self.co_pinned_pipeline(ms, m, cx));
         }
 
-        // 1-Click Squad Presets (Sintra / Atoms pattern) when roster is still empty
-        if specialists.is_empty() {
-            let mut squad_row = div().flex().flex_wrap().gap(px(S2));
-            for sq in &SQUADS {
-                let title = sq.title;
-                let roles = sq.roles;
-                let accent = sq.accent;
-                let cli_use = ceo_cli.clone();
-                squad_row = squad_row.child(
-                    div()
-                        .id(SharedString::from(format!("co-sq-{}", sq.id)))
-                        .flex_1()
-                        .min_w(px(185.0))
-                        .p(px(S3))
-                        .rounded(px(12.0))
-                        .bg(c(RAISED))
-                        .shadow(vec![ring(c(accent).opacity(0.35))])
-                        .cursor_pointer()
-                        .hover(|h| h.bg(c(OVER)))
-                        .on_click(cx.listener(move |this, _, _, cx| this.co_hire_squad(title, roles, &cli_use, cx)))
-                        .flex()
-                        .flex_col()
-                        .gap(px(6.0))
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .justify_between()
-                                .child(text(ROW, INK).font_weight(FontWeight::SEMIBOLD).child(title))
-                                .child(text(META, accent).child("+ Hire")),
-                        )
-                        .child(text(META, INK_3).child(sq.subtitle)),
-                );
-            }
-            feed = feed.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(S2))
-                    .child(text(META, INK_3).child("START WITH A READY-MADE SQUAD (1 CLICK)"))
-                    .child(squad_row),
-            );
-        }
-
-        // Unified persisted group chat stream (#team-hq messages + mission handoffs + live CEO bubble)
         let room_msgs = hq_room.map(|r| r.messages.as_slice()).unwrap_or(&[]);
         let has_timeline = !room_msgs.is_empty() || missions.values().any(|ms| !ms.feed.is_empty());
 
         if !has_timeline {
-            // Welcome greeting from CEO as a real teammate message
-            feed = feed.child(
-                div()
-                    .flex()
-                    .items_start()
-                    .gap(px(10.0))
-                    .child(self.co_avatar("CEO", &ceo_shirt, &ceo_cli, true, 34.0))
-                    .child(
+            // Iconic Grok centered welcome hero (clean, calm, zero wall of text)
+            let mut hero = div()
+                .w_full()
+                .pt(px(48.0))
+                .pb(px(16.0))
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(px(16.0))
+                .child(text(PAGE, INK).child(format!("What are we building in {proj_name}?")))
+                .child(text(BODY, INK_3).child("Discuss with your CEO & team here, or click any teammate on the left to DM & assign tasks."))
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .justify_center()
+                        .gap(px(8.0))
+                        .pt(px(4.0))
+                        .children(EXAMPLES.iter().map(|ex| {
+                            let s = *ex;
+                            div()
+                                .id(SharedString::from(format!("co-ex-{s}")))
+                                .cursor_pointer()
+                                .px(px(14.0))
+                                .py(px(8.0))
+                                .rounded_full()
+                                .bg(c(RAISED))
+                                .shadow(vec![ring(line())])
+                                .hover(|h| h.bg(c(OVER)))
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.company.solo_mode = false;
+                                    this.company.composer_mode = ComposerMode::Chat;
+                                    this.co_chip(s, window, cx);
+                                }))
+                                .child(text(META, INK_2).child(s))
+                        })),
+                );
+
+            if specialists.is_empty() {
+                let mut squad_row = div().w_full().flex().flex_wrap().justify_center().gap(px(10.0)).pt(px(8.0));
+                for sq in &SQUADS {
+                    let title = sq.title;
+                    let roles = sq.roles;
+                    let accent = sq.accent;
+                    let cli_use = ceo_cli.clone();
+                    squad_row = squad_row.child(
                         div()
-                            .flex_1()
-                            .min_w_0()
+                            .id(SharedString::from(format!("co-sq-{}", sq.id)))
+                            .w(px(230.0))
+                            .p(px(14.0))
+                            .rounded(px(14.0))
+                            .bg(c(PANEL))
+                            .shadow(vec![ring(line())])
+                            .cursor_pointer()
+                            .hover(|h| h.bg(c(RAISED)))
+                            .on_click(cx.listener(move |this, _, _, cx| this.co_hire_squad(title, roles, &cli_use, cx)))
                             .flex()
                             .flex_col()
                             .gap(px(4.0))
@@ -1114,31 +1094,24 @@ impl Inbox {
                                 div()
                                     .flex()
                                     .items_center()
-                                    .gap(px(6.0))
-                                    .child(text(ROW, INK).font_weight(FontWeight::SEMIBOLD).child("CEO"))
-                                    .child(text(META, INK_3).child(format!("Team Lead · {}", ai_label(&ceo_cli)))),
+                                    .justify_between()
+                                    .child(text(ROW, INK).child(title))
+                                    .child(text(META, accent).child("+ Hire")),
                             )
-                            .child(text(BODY, INK_2).child("Discuss ideas here with your whole project team like Telegram or Google Chat. Click any teammate on the left to open a private 1-1 DM when assigning specific tasks, or switch to 'New Mission' for a formal multi-stage pipeline."))
-                            .child(div().flex().flex_wrap().gap(px(6.0)).pt(px(6.0)).children(EXAMPLES.iter().map(|ex| {
-                                let s = *ex;
-                                button(SharedString::from(format!("co-ex-{s}")), s, Btn::Secondary, true, false)
-                                    .text_color(c(INK_2))
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        this.company.solo_mode = false;
-                                        this.company.composer_mode = ComposerMode::Mission;
-                                        this.co_chip(s, window, cx);
-                                    }))
-                            }))),
-                    ),
-            );
+                            .child(text(META, INK_3).child(sq.subtitle)),
+                    );
+                }
+                hero = hero.child(squad_row);
+            }
+            col = col.child(hero);
         } else {
             for row in self.co_chat_timeline(HQ_ROOM, room_msgs, m, cx) {
-                feed = feed.child(row);
+                col = col.child(row);
             }
             if room_msgs.is_empty() {
                 for ms in missions.values() {
                     for (i, e) in ms.feed.iter().enumerate() {
-                        feed = feed.child(self.co_feed_entry(ms, m, i, e, cx));
+                        col = col.child(self.co_feed_entry(ms, m, i, e, cx));
                     }
                 }
             }
@@ -1146,9 +1119,18 @@ impl Inbox {
 
         for person in m.everyone() {
             if let Some(live) = self.co_live_agent_bubble(person, cx) {
-                feed = feed.child(live);
+                col = col.child(live);
             }
         }
+
+        let feed = div()
+            .id("co-hq-scroll")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .px(px(S6))
+            .py(px(20.0))
+            .child(col);
 
         div().flex_1().min_h_0().flex().flex_col().child(header).children(pins_strip).child(feed).into_any_element()
     }
@@ -1513,49 +1495,31 @@ impl Inbox {
             .map(|r| r.department.clone())
             .unwrap_or_else(|| "Team".into());
 
-        // Room Header
+        // Minimal Grok DM Header
         let header = div()
             .flex_none()
             .flex()
             .items_center()
             .justify_between()
             .gap(px(S2))
-            .px(px(S4))
-            .py(px(12.0))
-            .border_b_1()
-            .border_color(line())
+            .h(px(52.0))
+            .px(px(S6))
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap(px(10.0))
                     .min_w_0()
-                    .child(self.co_avatar(&p.name, &p.shirt, &p.cli, false, 34.0))
+                    .child(self.co_avatar(&p.name, &p.shirt, &p.cli, false, 30.0))
                     .child(
                         div()
                             .flex()
-                            .flex_col()
+                            .items_center()
+                            .gap(px(8.0))
                             .min_w_0()
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(8.0))
-                                    .child(text(TITLE, INK).truncate().child(p.name.clone()))
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .items_center()
-                                            .gap(px(5.0))
-                                            .px(px(8.0))
-                                            .py(px(2.0))
-                                            .rounded_full()
-                                            .bg(c(tone).opacity(0.16))
-                                            .child(div().size(px(6.0)).rounded_full().bg(c(tone)))
-                                            .child(text(META, INK).child(state_word(p.state))),
-                                    ),
-                            )
-                            .child(text(META, INK_3).truncate().child(format!("Private DM · Assign work · {} · {dept}", m.role_of(p)))),
+                            .child(text(ROW, INK).font_weight(FontWeight::SEMIBOLD).truncate().child(p.name.clone()))
+                            .child(text(META, INK_3).truncate().child(format!("{} · {dept}", m.role_of(p))))
+                            .child(div().size(px(6.5)).rounded_full().bg(c(tone))),
                     ),
             )
             .child(
@@ -1577,7 +1541,7 @@ impl Inbox {
                             .h(px(28.0))
                             .px(px(9.0))
                             .rounded_full()
-                            .bg(white_at(0.05))
+                            .bg(white_at(0.04))
                             .hover(|h| h.bg(white_at(0.1)))
                             .flex()
                             .items_center()
@@ -1590,18 +1554,16 @@ impl Inbox {
                     ),
             );
 
-        let mut feed = div()
-            .id("co-dm-scroll")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .p(px(S4))
+        let mut col = div()
+            .w_full()
+            .max_w(px(CHAT_COL_W))
+            .mx_auto()
             .flex()
             .flex_col()
-            .gap(px(S3));
+            .gap(px(18.0));
 
         if picker_open {
-            feed = feed.child(self.co_ai_popover(
+            col = col.child(self.co_ai_popover(
                 "co-hdr-ag-pop",
                 &p.cli,
                 false,
@@ -1611,7 +1573,7 @@ impl Inbox {
         }
 
         if menu_open {
-            feed = feed.child(
+            col = col.child(
                 card()
                     .p(px(S2))
                     .flex_row()
@@ -1626,6 +1588,7 @@ impl Inbox {
                         })))
                     })
                     .child(button("co-dm-trace", "Inspect Trace", Btn::Secondary, true, false).on_click(cx.listener(move |this, _, _, cx| {
+                        this.company.right_open = true;
                         this.company.right_panel = RightPanel::Trace { person_id: pid_trace.clone() };
                         this.company.room_menu = false;
                         cx.notify();
@@ -1648,7 +1611,7 @@ impl Inbox {
                 let title_c = st.title.clone();
                 let author_c = format!("{} · {}", p.name, p.title);
                 let status_c = st.status.label().to_string();
-                feed = feed.child(
+                col = col.child(
                     card()
                         .p(px(S2))
                         .bg(c(RAISED))
@@ -1670,6 +1633,7 @@ impl Inbox {
                                     .pt(px(4.0))
                                     .child(text(META, REVIEW).child(path.clone()))
                                     .child(button("co-dm-art-ins", "Inspect", Btn::Secondary, true, false).on_click(cx.listener(move |this, _, _, cx| {
+                                        this.company.right_open = true;
                                         this.company.right_panel = RightPanel::Artifact {
                                             title: title_c.clone(),
                                             author: author_c.clone(),
@@ -1685,7 +1649,7 @@ impl Inbox {
             }
         }
 
-        // Direct messages (persisted DM room + mission posts + live agent output bubble)
+        // Direct messages (persisted DM room + mission posts + Grok typing pill)
         let dm_rid = dm_room_id(&p.id);
         let dm_room = rooms.get(&dm_rid);
         let pins_strip = self.co_key_points_strip(&dm_rid, dm_room, cx);
@@ -1695,38 +1659,43 @@ impl Inbox {
         {
             any_msg = true;
             for row in self.co_chat_timeline(&dm_rid, &r.messages, m, cx) {
-                feed = feed.child(row);
+                col = col.child(row);
             }
         }
         for ms in missions.values() {
             for (i, e) in ms.feed.iter().enumerate() {
                 if e.from_id == p.id || e.from_name.eq_ignore_ascii_case(&p.name) {
                     any_msg = true;
-                    feed = feed.child(self.co_feed_entry(ms, m, i, e, cx));
+                    col = col.child(self.co_feed_entry(ms, m, i, e, cx));
                 }
             }
         }
         if !any_msg {
-            feed = feed.child(
+            col = col.child(
                 div()
+                    .w_full()
+                    .py(px(56.0))
                     .flex()
-                    .items_start()
+                    .flex_col()
+                    .items_center()
                     .gap(px(10.0))
-                    .child(self.co_avatar(&p.name, &p.shirt, &p.cli, false, 34.0))
-                    .child(
-                        div()
-                            .flex_1()
-                            .flex()
-                            .flex_col()
-                            .gap(px(4.0))
-                            .child(text(ROW, INK).font_weight(FontWeight::SEMIBOLD).child(p.name.clone()))
-                            .child(text(BODY, INK_2).child(format!("Hi! I am {} ({}), running on {}. Send me a direct message below or @mention me in the project group chat.", p.name, p.title, ai_label(&p.cli)))),
-                    ),
+                    .child(self.co_avatar(&p.name, &p.shirt, &p.cli, false, 44.0))
+                    .child(text(TITLE, INK).child(p.name.clone()))
+                    .child(text(BODY, INK_3).child(format!("{} · Private DM for direct task assignment", p.title))),
             );
         }
         if let Some(live) = self.co_live_agent_bubble(p, cx) {
-            feed = feed.child(live);
+            col = col.child(live);
         }
+
+        let feed = div()
+            .id("co-dm-scroll")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .px(px(S6))
+            .py(px(20.0))
+            .child(col);
 
         div().flex_1().min_h_0().flex().flex_col().child(header).children(pins_strip).child(feed).into_any_element()
     }
@@ -1760,25 +1729,17 @@ impl Inbox {
             .items_center()
             .justify_between()
             .gap(px(S2))
-            .px(px(S4))
-            .py(px(12.0))
-            .border_b_1()
-            .border_color(line())
+            .h(px(48.0))
+            .px(px(S6))
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap(px(10.0))
                     .min_w_0()
-                    .child(self.mark(&seat.spec.cli, 30.0, 8.0))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .min_w_0()
-                            .child(text(TITLE, INK).truncate().child(title))
-                            .child(text(META, INK_3).child(format!("Quick Ask · {ai} · {}", state_word(state)))),
-                    ),
+                    .child(self.mark(&seat.spec.cli, 26.0, 7.0))
+                    .child(text(ROW, INK).font_weight(FontWeight::SEMIBOLD).truncate().child(title))
+                    .child(text(META, INK_3).child(format!("{ai} · {}", state_word(state)))),
             )
             .child(
                 div()
@@ -1793,146 +1754,115 @@ impl Inbox {
                     }))),
             );
 
-        let mut scroll = div()
-            .id("co-solo-scroll")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .p(px(S4))
+        let mut col = div()
+            .w_full()
+            .max_w(px(CHAT_COL_W))
+            .mx_auto()
             .flex()
             .flex_col()
-            .gap(px(S3));
+            .gap(px(18.0));
 
         for msg in persisted_msgs {
             if msg.from_id == "owner" {
-                scroll = scroll.child(
+                col = col.child(
                     div()
                         .w_full()
                         .flex()
                         .justify_end()
-                        .pl(px(56.0))
+                        .pl(px(64.0))
                         .child(
                             div()
-                                .max_w(px(560.0))
-                                .px(px(14.0))
-                                .py(px(9.0))
-                                .rounded_tl(px(16.0))
-                                .rounded_tr(px(16.0))
-                                .rounded_bl(px(16.0))
-                                .rounded_br(px(4.0))
-                                .bg(c(HONEY).opacity(0.15))
-                                .shadow(vec![ring(c(HONEY).opacity(0.36))])
+                                .max_w(px(540.0))
+                                .px(px(16.0))
+                                .py(px(10.0))
+                                .rounded_tl(px(20.0))
+                                .rounded_tr(px(20.0))
+                                .rounded_bl(px(20.0))
+                                .rounded_br(px(6.0))
+                                .bg(c(USER_BUBBLE))
+                                .shadow(vec![ring(white_at(0.08))])
                                 .child(text(BODY, INK).child(msg.text.clone())),
                         ),
                 );
             } else {
-                scroll = scroll.child(
+                col = col.child(
                     div()
                         .w_full()
                         .flex()
                         .items_start()
-                        .gap(px(10.0))
-                        .pr(px(48.0))
-                        .child(self.mark(&seat.spec.cli, 30.0, 8.0))
-                        .child(
-                            div()
-                                .max_w(px(620.0))
-                                .px(px(14.0))
-                                .py(px(10.0))
-                                .rounded_tl(px(4.0))
-                                .rounded_tr(px(16.0))
-                                .rounded_bl(px(16.0))
-                                .rounded_br(px(16.0))
-                                .bg(c(RAISED))
-                                .shadow(vec![ring(line())])
-                                .child(text(BODY, INK).child(msg.text.clone())),
-                        ),
+                        .gap(px(12.0))
+                        .pr(px(24.0))
+                        .child(self.mark(&seat.spec.cli, 28.0, 7.0))
+                        .child(div().flex_1().min_w_0().max_w(px(660.0)).child(text(BODY, INK).child(msg.text.clone()))),
                 );
             }
         }
         for msg in fallback_msgs {
-            scroll = scroll.child(
+            col = col.child(
                 div()
                     .w_full()
                     .flex()
                     .justify_end()
-                    .pl(px(56.0))
+                    .pl(px(64.0))
                     .child(
                         div()
-                            .max_w(px(560.0))
-                            .px(px(14.0))
-                            .py(px(9.0))
-                            .rounded_tl(px(16.0))
-                            .rounded_tr(px(16.0))
-                            .rounded_bl(px(16.0))
-                            .rounded_br(px(4.0))
-                            .bg(c(HONEY).opacity(0.15))
-                            .shadow(vec![ring(c(HONEY).opacity(0.36))])
+                            .max_w(px(540.0))
+                            .px(px(16.0))
+                            .py(px(10.0))
+                            .rounded_tl(px(20.0))
+                            .rounded_tr(px(20.0))
+                            .rounded_bl(px(20.0))
+                            .rounded_br(px(6.0))
+                            .bg(c(USER_BUBBLE))
+                            .shadow(vec![ring(white_at(0.08))])
                             .child(text(BODY, INK).child(msg)),
                     ),
             );
         }
 
         if state == OfficeState::Working {
-            scroll = scroll.child(
+            col = col.child(
                 div()
                     .w_full()
                     .flex()
-                    .items_start()
-                    .gap(px(10.0))
-                    .pr(px(48.0))
-                    .child(self.mark(&seat.spec.cli, 30.0, 8.0))
+                    .items_center()
+                    .gap(px(12.0))
+                    .child(self.mark(&seat.spec.cli, 28.0, 7.0))
                     .child(
                         div()
-                            .max_w(px(560.0))
                             .px(px(14.0))
-                            .py(px(10.0))
-                            .rounded_tl(px(4.0))
-                            .rounded_tr(px(16.0))
-                            .rounded_bl(px(16.0))
-                            .rounded_br(px(16.0))
+                            .py(px(8.0))
+                            .rounded_full()
                             .bg(c(RAISED))
-                            .shadow(vec![ring(c(WORK).opacity(0.42))])
+                            .shadow(vec![ring(line_control())])
                             .flex()
-                            .flex_col()
-                            .gap(px(6.0))
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(8.0))
-                                    .child(co_typing_dots(WORK, 6.5))
-                                    .child(text(META, WORK).child(format!("{ai} is typing"))),
-                            )
-                            .when(!clean_lines.is_empty(), |b| {
-                                b.child(div().px(px(10.0)).py(px(7.0)).rounded(px(9.0)).bg(c(GROUND).opacity(0.65)).child(text(META, INK_2).child(clean_lines.join("\n"))))
-                            }),
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(co_typing_dots(INK, 5.5))
+                            .child(text(META, INK_2).child(format!("{ai} is thinking..."))),
                     ),
             );
         } else if persisted_msgs.iter().all(|m| m.from_id == "owner") && !clean_lines.is_empty() {
-            scroll = scroll.child(
+            col = col.child(
                 div()
                     .w_full()
                     .flex()
                     .items_start()
-                    .gap(px(10.0))
-                    .pr(px(48.0))
-                    .child(self.mark(&seat.spec.cli, 30.0, 8.0))
-                    .child(
-                        div()
-                            .max_w(px(620.0))
-                            .px(px(14.0))
-                            .py(px(10.0))
-                            .rounded_tl(px(4.0))
-                            .rounded_tr(px(16.0))
-                            .rounded_bl(px(16.0))
-                            .rounded_br(px(16.0))
-                            .bg(c(RAISED))
-                            .shadow(vec![ring(line())])
-                            .child(text(BODY, INK_2).child(clean_lines.join("\n"))),
-                    ),
+                    .gap(px(12.0))
+                    .pr(px(24.0))
+                    .child(self.mark(&seat.spec.cli, 28.0, 7.0))
+                    .child(div().flex_1().min_w_0().max_w(px(660.0)).child(text(BODY, INK_2).child(clean_lines.join("\n")))),
             );
         }
+
+        let scroll = div()
+            .id("co-solo-scroll")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .px(px(S6))
+            .py(px(20.0))
+            .child(col);
 
         div().flex_1().min_h_0().flex().flex_col().child(header).child(scroll).into_any_element()
     }

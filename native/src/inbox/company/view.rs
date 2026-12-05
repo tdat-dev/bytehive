@@ -94,52 +94,89 @@ impl Inbox {
                 let panel = || div().flex().flex_col().min_h_0().mb(px(DOCK_H)).rounded(px(R_PANEL)).bg(c(PANEL)).shadow(vec![ring(line())]).overflow_hidden();
                 let left_and_center: AnyElement = match &snap.model {
                     Some(m) => self.co_workspace(m, &missions, &roles, &rooms, compact, cx),
-                    None => panel().flex_1().min_w_0().ml(px(12.0)).child(text(BODY, INK_2).p(px(S4)).child(snap.note.clone().unwrap_or_else(|| words::STARTING.into()))).into_any_element(),
+                    None => div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .mb(px(DOCK_H))
+                        .child(text(BODY, INK_2).child(snap.note.clone().unwrap_or_else(|| words::STARTING.into())))
+                        .into_any_element(),
                 };
                 let inspecting = !matches!(self.company.right_panel, RightPanel::Decisions);
-                let right_tabs = div()
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .gap(px(4.0))
-                    .px(px(S3))
-                    .py(px(10.0))
-                    .border_b_1()
-                    .border_color(line())
-                    .child(button("co-rt-dec", if needs > 0 { format!("Decisions ({needs})") } else { "Decisions".into() }, if !inspecting { Btn::Primary } else { Btn::Secondary }, true, false).on_click(cx.listener(|this, _, _, cx| {
-                        this.company.right_panel = RightPanel::Decisions;
-                        cx.notify();
-                    })))
-                    .when(inspecting, |row| row.child(button("co-rt-ins", "Inspector", Btn::Primary, true, false)));
-                let mut side = panel().flex_none().w(px(rail_w)).mx(px(16.0)).child(right_tabs);
-                if inspecting
-                    && let Some(m) = &snap.model
-                {
-                    side = side.child(self.co_inspector(m, cx));
-                } else {
-                    let rail = self.co_rail(&snap, compact, cx).p(px(S4)).flex_1().min_h_0();
-                    if compact {
-                        let below = self.co_rail_below(cx);
-                        side = side
-                            .child(
-                                div()
-                                    .id("co-rail-scroll")
-                                    .flex_1()
-                                    .min_h_0()
-                                    .overflow_y_scroll()
-                                    .track_scroll(&self.company.rail_scroll)
-                                    .on_scroll(cx.listener(|_, _, window, cx| {
-                                        cx.notify();
-                                        cx.on_next_frame(window, |_, _, cx| cx.notify());
-                                    }))
-                                    .child(rail),
-                            )
-                            .children(below);
+                // Grok focus layout: keep the right rail collapsed when empty so the chat canvas breathes.
+                let show_right = inspecting || self.company.right_open || needs > 0;
+                let mut row = div().flex().flex_1().min_w_0().min_h_0().child(left_and_center);
+                if show_right {
+                    let right_tabs = div()
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(4.0))
+                        .px(px(S3))
+                        .py(px(10.0))
+                        .border_b_1()
+                        .border_color(line())
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(4.0))
+                                .child(button("co-rt-dec", if needs > 0 { format!("Decisions ({needs})") } else { "Decisions".into() }, if !inspecting { Btn::Primary } else { Btn::Secondary }, true, false).on_click(cx.listener(|this, _, _, cx| {
+                                    this.company.right_panel = RightPanel::Decisions;
+                                    cx.notify();
+                                })))
+                                .when(inspecting, |r| r.child(button("co-rt-ins", "Inspector", Btn::Primary, true, false))),
+                        )
+                        .child(
+                            div()
+                                .id("co-rt-hide")
+                                .cursor_pointer()
+                                .px(px(7.0))
+                                .py(px(2.0))
+                                .rounded(px(6.0))
+                                .hover(|h| h.bg(white_at(0.08)))
+                                .tooltip(tip("Close panel"))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.company.right_open = false;
+                                    this.company.right_panel = RightPanel::Decisions;
+                                    cx.notify();
+                                }))
+                                .child(text(META, INK_3).child("x")),
+                        );
+                    let mut side = panel().flex_none().w(px(rail_w)).mr(px(14.0)).ml(px(10.0)).child(right_tabs);
+                    if inspecting
+                        && let Some(m) = &snap.model
+                    {
+                        side = side.child(self.co_inspector(m, cx));
                     } else {
-                        side = side.child(rail.overflow_hidden());
+                        let rail = self.co_rail(&snap, compact, cx).p(px(S4)).flex_1().min_h_0();
+                        if compact {
+                            let below = self.co_rail_below(cx);
+                            side = side
+                                .child(
+                                    div()
+                                        .id("co-rail-scroll")
+                                        .flex_1()
+                                        .min_h_0()
+                                        .overflow_y_scroll()
+                                        .track_scroll(&self.company.rail_scroll)
+                                        .on_scroll(cx.listener(|_, _, window, cx| {
+                                            cx.notify();
+                                            cx.on_next_frame(window, |_, _, cx| cx.notify());
+                                        }))
+                                        .child(rail),
+                                )
+                                .children(below);
+                        } else {
+                            side = side.child(rail.overflow_hidden());
+                        }
                     }
+                    row = row.child(side);
                 }
-                div().flex().flex_1().min_h_0().child(left_and_center).child(side).into_any_element()
+                row.into_any_element()
             }
             TeamTab::Office3d => {
                 let floors = match &snap.model {
@@ -214,7 +251,6 @@ impl Inbox {
                     }
                 }),
             )
-            .child(div().absolute().left(relative(0.62)).ml(px(-1100.0)).top(relative(-0.12)).mt(px(-460.0)).w(px(2200.0)).h(px(920.0)).child(img(haze()).size_full().object_fit(ObjectFit::Fill)))
             .child(self.co_bar(needs, at_floor, cx))
             .child(main_row)
             .child(self.dock(cx))
@@ -244,14 +280,11 @@ impl Inbox {
         )
     }
 
-    /// Team top bar: brand + mode switcher (Workspace | Team Studio | Office 3D) + Needs status.
+    /// Minimal Grok-style top bar: sidebar toggle + project title | clean centered tabs | Decisions toggle.
     fn co_bar(&self, needs: usize, at_floor: Option<String>, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let rest = match needs {
-            0 => "Nothing needs you.".to_string(),
-            1 => "1 needs you.".to_string(),
-            n => format!("{n} need you."),
-        };
         let active_tab = self.company.page_tab;
+        let sidebar_hidden = self.company.sidebar_hidden;
+        let right_on = self.company.right_open || needs > 0 || !matches!(self.company.right_panel, RightPanel::Decisions);
         let tab_pill = |id: &'static str, label: &'static str, target: TeamTab| {
             let on = active_tab == target;
             div()
@@ -260,41 +293,69 @@ impl Inbox {
                 .cursor_pointer()
                 .flex()
                 .items_center()
-                .h(px(30.0))
+                .h(px(28.0))
                 .px(px(12.0))
                 .rounded_full()
                 .text_size(px(12.5))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(c(if on { INK } else { INK_2 }))
+                .font_weight(if on { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
+                .text_color(c(if on { INK } else { INK_3 }))
                 .when(on, |d| d.bg(white_at(0.11)))
-                .when(!on, |d| d.hover(|h| h.bg(white_at(0.06)).text_color(c(INK))))
+                .when(!on, |d| d.hover(|h| h.bg(white_at(0.05)).text_color(c(INK_2))))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.company.page_tab = target;
                     cx.notify();
                 }))
                 .child(label)
         };
+        let proj_label = self
+            .co_active_dir()
+            .as_deref()
+            .map(crate::fleet::project_of)
+            .unwrap_or_else(|| "ByteHive".into());
+
         div()
             .relative()
             .flex()
             .flex_none()
             .items_center()
-            .h(px(64.0))
-            .pl(px(16.0))
+            .justify_between()
+            .h(px(52.0))
+            .pl(px(14.0))
             .pr(px(4.0))
+            .border_b_1()
+            .border_color(line())
             .window_control_area(WindowControlArea::Drag)
             .child(
                 div()
                     .flex()
-                    .flex_1()
+                    .items_center()
+                    .gap(px(10.0))
                     .min_w_0()
-                    .truncate()
-                    .text_size(px(22.0))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(c(INK_3))
+                    .when(active_tab == TeamTab::Workspace, |d| {
+                        d.child(
+                            div()
+                                .id("co-toggle-sidebar")
+                                .occlude()
+                                .cursor_pointer()
+                                .size(px(30.0))
+                                .rounded(px(8.0))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .bg(if sidebar_hidden { white_at(0.08) } else { white_at(0.03) })
+                                .hover(|h| h.bg(white_at(0.1)))
+                                .tooltip(tip(if sidebar_hidden { "Show sidebar" } else { "Focus mode (hide sidebar)" }))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.company.sidebar_hidden = !this.company.sidebar_hidden;
+                                    cx.notify();
+                                }))
+                                .child(text(META, INK_2).child(if sidebar_hidden { ">>" } else { "<<" })),
+                        )
+                    })
                     .child(match at_floor {
                         Some(name) => div()
                             .flex()
+                            .items_center()
                             .min_w_0()
                             .child(
                                 div()
@@ -302,6 +363,7 @@ impl Inbox {
                                     .occlude()
                                     .flex_none()
                                     .cursor_pointer()
+                                    .text_size(px(15.0))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(c(INK_2))
                                     .hover(|d| d.text_color(c(INK)))
@@ -309,36 +371,69 @@ impl Inbox {
                                     .on_click(cx.listener(|this, _, _, cx| this.co_level(crate::office3d::layout::Level::Building, cx)))
                                     .child(words::COMPANY),
                             )
-                            .child(div().flex_none().px(px(10.0)).text_color(c(INK_3)).child("\u{203a}"))
-                            .child(div().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).text_color(c(INK)).child(name)),
-                        None => {
-                            let brand = self
-                                .co_active_dir()
-                                .as_deref()
-                                .map(|d| format!("{} Team. ", crate::fleet::project_of(d)))
-                                .unwrap_or_else(|| "ByteHive Teams. ".into());
-                            div()
-                                .flex()
-                                .min_w_0()
-                                .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).text_color(c(INK)).child(brand))
-                                .child(div().min_w_0().truncate().child(rest))
-                        }
+                            .child(div().flex_none().px(px(8.0)).text_color(c(INK_3)).child("\u{203a}"))
+                            .child(text(ROW, INK).truncate().child(name)),
+                        None => div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.0))
+                            .min_w_0()
+                            .child(text(TITLE, INK).truncate().child(proj_label)),
                     }),
             )
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(4.0))
-                    .p(px(3.0))
-                    .mr(px(152.0))
-                    .rounded_full()
-                    .bg(c(RAISED))
-                    .shadow(vec![ring(line())])
-                    .child(tab_pill("co-tab-ws", "Workspace", TeamTab::Workspace))
-                    .child(tab_pill("co-tab-studio", "Team Studio", TeamTab::Studio))
-                    .child(tab_pill("co-tab-brain", "Team Brain", TeamTab::Brain))
-                    .child(tab_pill("co-tab-3d", "Office 3D", TeamTab::Office3d)),
+                    .gap(px(8.0))
+                    .mr(px(148.0))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(2.0))
+                            .p(px(3.0))
+                            .rounded_full()
+                            .bg(c(PANEL))
+                            .shadow(vec![ring(line())])
+                            .child(tab_pill("co-tab-ws", "Chat", TeamTab::Workspace))
+                            .child(tab_pill("co-tab-studio", "Team", TeamTab::Studio))
+                            .child(tab_pill("co-tab-brain", "Brain", TeamTab::Brain))
+                            .child(tab_pill("co-tab-3d", "3D", TeamTab::Office3d)),
+                    )
+                    .when(active_tab == TeamTab::Workspace, |d| {
+                        d.child(
+                            div()
+                                .id("co-bar-decisions")
+                                .occlude()
+                                .cursor_pointer()
+                                .flex()
+                                .items_center()
+                                .gap(px(6.0))
+                                .h(px(30.0))
+                                .px(px(11.0))
+                                .rounded_full()
+                                .bg(if needs > 0 {
+                                    c(HONEY).opacity(0.18)
+                                } else if right_on {
+                                    white_at(0.1)
+                                } else {
+                                    white_at(0.04)
+                                })
+                                .shadow(vec![ring(if needs > 0 { c(HONEY).opacity(0.5) } else { line() })])
+                                .hover(|h| h.bg(white_at(0.12)))
+                                .tooltip(tip("Toggle Decisions & Inspector panel"))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.company.right_open = !this.company.right_open;
+                                    if !this.company.right_open {
+                                        this.company.right_panel = RightPanel::Decisions;
+                                    }
+                                    cx.notify();
+                                }))
+                                .when(needs > 0, |pill| pill.child(div().size(px(6.5)).rounded_full().bg(c(HONEY))))
+                                .child(text(META, if needs > 0 { HONEY } else { INK_2 }).child(if needs > 0 { format!("{needs} pending") } else { "Decisions".into() })),
+                        )
+                    }),
             )
             .child(div().absolute().top_0().right_0().child(chrome::window_buttons()))
     }

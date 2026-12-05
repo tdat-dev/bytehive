@@ -25,19 +25,18 @@ impl Inbox {
         m.floors.first()
     }
 
-    /// Far-left vertical Project Switcher Rail (56px): 1 tile = 1 completely isolated Project Team.
+    /// Far-left slim vertical Project Switcher Rail (50px): 1 tile = 1 isolated Project Team.
     pub(super) fn co_project_rail(&self, cx: &mut Context<Self>) -> AnyElement {
         let active_dir = self.co_active_dir();
         let mut rail = div()
             .id("co-project-rail")
             .flex_none()
-            .w(px(56.0))
-            .mb(px(DOCK_H))
-            .ml(px(12.0))
-            .py(px(10.0))
-            .rounded(px(R_PANEL))
-            .bg(c(PANEL))
-            .shadow(vec![ring(line())])
+            .w(px(50.0))
+            .py(px(12.0))
+            .pb(px(DOCK_H))
+            .bg(c(GROUND))
+            .border_r_1()
+            .border_color(line())
             .flex()
             .flex_col()
             .items_center()
@@ -70,27 +69,27 @@ impl Inbox {
                                 .absolute()
                                 .left_0()
                                 .w(px(3.0))
-                                .h(px(22.0))
+                                .h(px(20.0))
                                 .rounded_r(px(3.0))
-                                .bg(c(HONEY)),
+                                .bg(c(INK)),
                         )
                     })
                     .child(
                         div()
                             .id(SharedString::from(format!("co-prail-{idx}")))
                             .relative()
-                            .size(px(38.0))
-                            .rounded(px(if selected { 11.0 } else { 14.0 }))
-                            .bg(c(accent).opacity(if selected { 0.28 } else { 0.14 }))
-                            .shadow(vec![ring(if selected { c(HONEY).opacity(0.75) } else { c(accent).opacity(0.35) })])
+                            .size(px(34.0))
+                            .rounded(px(if selected { 10.0 } else { 12.0 }))
+                            .bg(c(accent).opacity(if selected { 0.24 } else { 0.10 }))
+                            .shadow(vec![ring(if selected { white_at(0.32) } else { white_at(0.06) })])
                             .cursor_pointer()
-                            .hover(|h| h.bg(c(accent).opacity(0.32)))
+                            .hover(|h| h.bg(c(accent).opacity(0.28)))
                             .tooltip(tip(tip_text))
                             .on_click(cx.listener(move |this, _, _, cx| this.co_switch_project(dir_click.clone(), cx)))
                             .flex()
                             .items_center()
                             .justify_center()
-                            .text_size(px(13.0))
+                            .text_size(px(12.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(c(INK))
                             .child(init)
@@ -113,20 +112,20 @@ impl Inbox {
         rail = rail.child(
             div()
                 .id("co-prail-add")
-                .size(px(38.0))
+                .size(px(34.0))
                 .rounded(px(12.0))
-                .bg(white_at(0.05))
+                .bg(white_at(0.04))
                 .shadow(vec![ring(line())])
                 .cursor_pointer()
-                .hover(|h| h.bg(c(HONEY).opacity(0.18)).text_color(c(INK)))
+                .hover(|h| h.bg(white_at(0.10)).text_color(c(INK)))
                 .tooltip(tip("Open another project folder (gets its own isolated Team)"))
                 .on_click(cx.listener(|this, _, window, cx| this.co_pick_project(window, cx)))
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_size(px(18.0))
+                .text_size(px(17.0))
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(c(INK_2))
+                .text_color(c(INK_3))
                 .child("+"),
         );
 
@@ -157,12 +156,11 @@ impl Inbox {
             .items_center()
             .justify_between()
             .gap(px(8.0))
-            .px(px(10.0))
-            .py(px(8.0))
-            .rounded(px(10.0))
-            .bg(if open { c(HONEY).opacity(0.16) } else { c(RAISED) })
-            .shadow(vec![ring(if open { c(HONEY).opacity(0.55) } else { line() })])
-            .hover(|h| h.bg(if open { c(HONEY).opacity(0.2) } else { c(OVER) }))
+            .px(px(8.0))
+            .py(px(6.0))
+            .rounded(px(9.0))
+            .when(open, |d| d.bg(white_at(0.07)))
+            .when(!open, |d| d.hover(|h| h.bg(white_at(0.05))))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.company.project_menu = !this.company.project_menu;
                 this.company.ai_picker = None;
@@ -178,12 +176,12 @@ impl Inbox {
                             .flex()
                             .items_center()
                             .gap(px(6.0))
-                            .child(div().flex_none().size(px(7.0)).rounded_full().bg(c(if working_people > 0 { WORK } else { HONEY })))
+                            .child(div().flex_none().size(px(6.5)).rounded_full().bg(c(if working_people > 0 { WORK } else { INK_3 })))
                             .child(text(ROW, INK).font_weight(FontWeight::SEMIBOLD).truncate().child(proj_title)),
                     )
                     .child(text(META, INK_3).truncate().child(sub)),
             )
-            .child(text(META, INK_2).flex_none().child(if open { "^" } else { "v" }));
+            .child(text(META, INK_3).flex_none().child(if open { "^" } else { "v" }));
 
         let mut wrap = div()
             .flex()
