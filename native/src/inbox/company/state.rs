@@ -195,7 +195,9 @@ impl Inbox {
         } else {
             gpui_kit::component::theme::ThemeMode::Light
         };
-        gpui_kit::component::theme::Theme::change(mode, None, cx);
+        if gpui_kit::component::theme::Theme::global(cx).mode != mode {
+            gpui_kit::component::theme::Theme::change(mode, None, cx);
+        }
     }
 
     pub(super) fn co_toggle_dark_mode(&mut self, cx: &mut Context<Self>) {
