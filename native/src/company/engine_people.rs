@@ -242,6 +242,10 @@ impl Engine {
             self.apply_room_post(host, &req);
             return;
         }
+        if matches!(req, CompanyRequest::HireStaff { .. }) {
+            self.apply_hire_staff(host, &req);
+            return;
+        }
         if matches!(
             req,
             CompanyRequest::TeamPost { .. } | CompanyRequest::StageSubmit { .. } | CompanyRequest::StageVerdict { .. }
@@ -258,7 +262,8 @@ impl Engine {
             | CompanyRequest::TeamPost { ts, from, .. }
             | CompanyRequest::StageSubmit { ts, from, .. }
             | CompanyRequest::StageVerdict { ts, from, .. }
-            | CompanyRequest::RoomPost { ts, from, .. } => (*ts, from.clone()),
+            | CompanyRequest::RoomPost { ts, from, .. }
+            | CompanyRequest::HireStaff { ts, from, .. } => (*ts, from.clone()),
         };
         let now = host.now_ms();
         for e in &r.effects {
@@ -279,14 +284,15 @@ impl Engine {
         {
             match &req {
                 CompanyRequest::JobDone { job, summary, .. } => {
+                    let display = if sender.rank == Rank::Founder { "CEO" } else { sender.name.as_str() };
                     let mroom = Self::room_for_mission(job);
-                    self.mirror_to_room(&mroom, None, ts, &sender.id, &sender.name, &sender.role, "ceo", summary, None, None);
+                    self.mirror_to_room(&mroom, None, ts, &sender.id, display, &sender.role, "ceo", summary, None, None);
                     self.mirror_to_room(
                         super::super::chat::HQ_ROOM,
                         None,
                         ts,
                         &sender.id,
-                        &sender.name,
+                        display,
                         &sender.role,
                         "ceo",
                         &format!("[{job}] {summary}"),

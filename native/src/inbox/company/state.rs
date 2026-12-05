@@ -113,12 +113,9 @@ pub(in crate::inbox) struct CompanyUi {
     pub right_panel: RightPanel,
     /// Expanded collapsible receipt/trace cards in the conversation feed.
     pub expanded_traces: HashSet<String>,
-    /// Tracks which room each teammate was last addressed in ("<project_key>:<person_id>" -> room_id)
-    /// so CLI replies are automatically captured & persisted into that room on turn completion.
-    pub last_reply_room: HashMap<String, String>,
-    /// Tracks teammates/solo seats currently in Working state so we detect turn completion.
+    /// Tracks Quick Solo seats currently in Working state so we detect turn completion.
     pub was_working: HashSet<String>,
-    /// Last cleaned reply snapshot already persisted per seat key, preventing duplicates.
+    /// Last cleaned reply snapshot already persisted per Solo seat key, preventing duplicates.
     pub last_captured: HashMap<String, String>,
     /// Shared Team Brain editor state.
     pub brain_input: Option<Entity<TextareaState>>,
@@ -679,23 +676,6 @@ impl Inbox {
         });
         match res {
             Some(Ok(())) => {
-                if let Some(pkey) = self.co_active_key() {
-                    if let Some(pid) = room_id.strip_prefix("dm-") {
-                        self.company.last_reply_room.insert(format!("{pkey}:{pid}"), room_id.clone());
-                    } else {
-                        let mentions = crate::company::chat::parse_mentions(&text);
-                        let mut tracked = false;
-                        if let Some(company) = self.co_active_engine().and_then(|e| e.view().company) {
-                            for tid in crate::company::chat::resolve_wake_targets(&company, "owner", active_floor.as_deref(), &mentions, &text) {
-                                self.company.last_reply_room.insert(format!("{pkey}:{tid}"), room_id.clone());
-                                tracked = true;
-                            }
-                        }
-                        if !tracked {
-                            self.company.last_reply_room.insert(format!("{pkey}:{FOUNDER_ID}"), room_id.clone());
-                        }
-                    }
-                }
                 if pin_kind.is_some() {
                     self.company.pins_hidden = false;
                 }

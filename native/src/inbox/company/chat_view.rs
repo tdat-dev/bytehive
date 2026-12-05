@@ -20,7 +20,7 @@ use crate::company::types::{FOUNDER_ID, Rank};
 use super::look::*;
 use super::model::{OfficeModel, OfficePerson, OfficeState};
 use super::state::{CenterView, ComposerMode, RightPanel};
-use super::workspace::{ai_label, channel_slug, clean_agent_output, parse_hex_color};
+use super::workspace::{ai_label, channel_slug, parse_hex_color};
 use super::*;
 
 fn format_msg_time(ts_ms: u64) -> String {
@@ -83,7 +83,7 @@ fn pin_tone(kind: KeyPointKind) -> u32 {
 fn msg_badge(kind: &str) -> (u32, &'static str) {
     match kind {
         "owner" => (INK_2, "Owner"),
-        "ceo" => (HONEY, "CEO"),
+        "ceo" => (HONEY, "Team Lead"),
         "handoff" => (WORK, "Handoff"),
         "verdict" => (REVIEW, "QA"),
         "decision" => (WORK, "Pinned"),
@@ -319,6 +319,7 @@ impl Inbox {
         }
 
         // Teammate / CEO / Grok-bot style left-aligned bubble
+        let display_name = if is_ceo { "CEO".to_string() } else { msg.from_name.clone() };
         let sender_id_avatar = msg.from_id.clone();
         let can_dm = !is_dm && !is_ceo && m.person(&msg.from_id).is_some();
         let avatar_el = div()
@@ -326,21 +327,21 @@ impl Inbox {
             .flex_none()
             .when(can_dm, |d| {
                 d.cursor_pointer()
-                    .tooltip(tip(format!("Open private DM with {} to assign work", msg.from_name)))
+                    .tooltip(tip(format!("Open private DM with {display_name} to assign work")))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.company.solo_mode = false;
                         this.company.composer_mode = ComposerMode::Chat;
                         this.co_set_center(CenterView::Agent(sender_id_avatar.clone()), cx);
                     }))
             })
-            .child(self.co_avatar(&msg.from_name, shirt, cli, is_ceo, 34.0));
+            .child(self.co_avatar(&display_name, shirt, cli, is_ceo, 34.0));
 
         let mut head = div()
             .flex()
             .items_center()
             .flex_wrap()
             .gap(px(6.0))
-            .child(text(ROW, name_tint).font_weight(FontWeight::SEMIBOLD).child(msg.from_name.clone()))
+            .child(text(ROW, name_tint).font_weight(FontWeight::SEMIBOLD).child(display_name.clone()))
             .child(div().px(px(6.0)).py(px(1.0)).rounded_full().bg(c(badge_tone).opacity(0.16)).child(text(META, badge_tone).child(badge_word)))
             .child(text(META, INK_3).child(ai_label(cli)));
 
@@ -451,15 +452,11 @@ impl Inbox {
             )
     }
 
-    /// Grok-bot / Telegram-style live typing & streaming reply bubble shown while a teammate is working.
+    /// Grok-bot / Telegram-style compact typing bubble shown while a teammate is working.
+    /// Keeps the chat clean (never dumps raw CLI banners/prompts/tool traces into chat);
+    /// users can click "Trace" only when they explicitly want to inspect raw CLI output.
     pub(super) fn co_live_agent_bubble(&self, person: &OfficePerson, cx: &mut Context<Self>) -> Option<Div> {
-        let working = person.state == OfficeState::Working;
-        let idx = self.co_seat(&person.id);
-        let lines = idx
-            .and_then(|i| self.fleet.seats[i].terminal.as_ref())
-            .map(|t| clean_agent_output(&t.read(cx).screen_text(), 8))
-            .unwrap_or_default();
-        if !working {
+        if person.state != OfficeState::Working {
             return None;
         }
         let is_ceo = person.rank == Rank::Founder;
@@ -467,10 +464,9 @@ impl Inbox {
         let tone = if is_ceo { HONEY } else { WORK };
         let pid_trace = person.id.clone();
 
-        let mut bubble = div()
-            .max_w(px(560.0))
+        let bubble = div()
             .px(px(14.0))
-            .py(px(10.0))
+            .py(px(9.0))
             .rounded_tl(px(4.0))
             .rounded_tr(px(16.0))
             .rounded_bl(px(16.0))
@@ -478,58 +474,32 @@ impl Inbox {
             .bg(c(RAISED).opacity(0.92))
             .shadow(vec![ring(c(tone).opacity(0.42))])
             .flex()
-            .flex_col()
-            .gap(px(6.0))
+            .items_center()
+            .gap(px(8.0))
+            .child(co_typing_dots(tone, 6.5))
+            .child(text(META, tone).font_weight(FontWeight::MEDIUM).child(format!("{label} is typing")))
+            .child(text(META, INK_3).child(format!("· {}", ai_label(&person.cli))))
             .child(
                 div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .child(co_typing_dots(tone, 6.5))
-                    .child(text(META, tone).font_weight(FontWeight::MEDIUM).child(format!("{label} is typing")))
-                    .child(text(META, INK_3).child(format!("· {}", ai_label(&person.cli)))),
+                    .id(SharedString::from(format!("co-live-tr-{}", person.id)))
+                    .cursor_pointer()
+                    .pl(px(4.0))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.company.right_panel = RightPanel::Trace { person_id: pid_trace.clone() };
+                        cx.notify();
+                    }))
+                    .child(text(META, INK_3).child("Trace")),
             );
-
-        if !lines.is_empty() {
-            bubble = bubble.child(
-                div()
-                    .px(px(10.0))
-                    .py(px(7.0))
-                    .rounded(px(9.0))
-                    .bg(c(GROUND).opacity(0.65))
-                    .child(text(META, INK_2).child(lines.join("\n"))),
-            );
-        }
 
         Some(
             div()
                 .w_full()
                 .flex()
-                .items_start()
+                .items_center()
                 .gap(px(10.0))
                 .pr(px(48.0))
                 .child(self.co_avatar(&label, &person.shirt, &person.cli, is_ceo, 34.0))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .items_start()
-                        .gap(px(3.0))
-                        .child(bubble)
-                        .child(
-                            div()
-                                .id(SharedString::from(format!("co-live-tr-{}", person.id)))
-                                .cursor_pointer()
-                                .pl(px(4.0))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.company.right_panel = RightPanel::Trace { person_id: pid_trace.clone() };
-                                    cx.notify();
-                                }))
-                                .child(text(META, INK_3).child("Inspect live trace")),
-                        ),
-                ),
+                .child(bubble),
         )
     }
 

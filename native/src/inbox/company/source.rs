@@ -185,73 +185,44 @@ impl Inbox {
         }
     }
 
-    /// Detects whenever a teammate (or Quick Solo agent) finishes a working turn and persists
-    /// their cleaned terminal reply into the corresponding chat room (`rooms/<room_id>.json`),
-    /// so conversations always survive app restarts even if the CLI did not call `room_post`.
+    /// Persists Quick Ask (1-Agent Solo) finished replies into `rooms/solo-<seat_id>.json`.
+    /// Team members (CEO & Specialists) post clean structured messages via `room_post` MCP,
+    /// so we intentionally never scrape raw CLI banners/prompts/tool traces into Team chat rooms.
     fn co_capture_finished_replies(&mut self, cx: &mut Context<Self>) {
         use super::workspace::{ai_label, clean_agent_output};
-        use crate::company::chat::{HQ_ROOM, dm_room_id};
-        use crate::company::types::FOUNDER_ID;
 
         let Some(base) = store::root() else { return };
-        let mut captures: Vec<(String, String, Option<String>, String, String, String)> = Vec::new();
+        let mut captures: Vec<(String, String, String, String, String)> = Vec::new();
         let mut finished_keys: Vec<String> = Vec::new();
         let mut started_keys: Vec<String> = Vec::new();
 
         for seat in &self.fleet.seats {
+            if seat.spec.person.is_some() {
+                continue;
+            }
             let working = seat.state(cx) == crate::inbox::State::Working;
-            if let (Some(pid), Some(seat_root)) = (&seat.spec.person, &seat.spec.company_root) {
-                let matched = self.company.engine_dirs.iter().find(|(_, dir)| {
-                    let expected = store::project_root(&base, dir);
-                    crate::presets::same_folder(seat_root, &expected.to_string_lossy())
-                });
-                let Some((pkey, dir)) = matched else { continue };
-                let track = format!("{pkey}:{pid}");
-                if working {
-                    started_keys.push(track);
-                } else if self.company.was_working.contains(&track) {
-                    finished_keys.push(track.clone());
-                    let Some(term) = &seat.terminal else { continue };
-                    let lines = clean_agent_output(&term.read(cx).screen_text(), 20);
-                    if lines.is_empty() {
-                        continue;
-                    }
-                    let reply = lines.join("\n");
-                    if self.company.last_captured.get(&track).is_some_and(|prev| prev == &reply) {
-                        continue;
-                    }
-                    let room_id = self
-                        .company
-                        .last_reply_room
-                        .get(&track)
-                        .cloned()
-                        .unwrap_or_else(|| if pid == FOUNDER_ID { HQ_ROOM.to_string() } else { dm_room_id(pid) });
-                    captures.push((pkey.clone(), dir.clone(), Some(pid.clone()), room_id, reply, track));
+            let matched = self
+                .company
+                .engine_dirs
+                .iter()
+                .find(|(_, dir)| crate::presets::same_folder(&seat.spec.cwd, dir));
+            let Some((pkey, dir)) = matched else { continue };
+            let track = format!("{pkey}:solo:{}", seat.spec.id);
+            if working {
+                started_keys.push(track);
+            } else if self.company.was_working.contains(&track) {
+                finished_keys.push(track.clone());
+                let Some(term) = &seat.terminal else { continue };
+                let lines = clean_agent_output(&term.read(cx).screen_text(), 14);
+                if lines.is_empty() {
+                    continue;
                 }
-            } else if seat.spec.person.is_none() {
-                let matched = self
-                    .company
-                    .engine_dirs
-                    .iter()
-                    .find(|(_, dir)| crate::presets::same_folder(&seat.spec.cwd, dir));
-                let Some((pkey, dir)) = matched else { continue };
-                let track = format!("{pkey}:solo:{}", seat.spec.id);
-                if working {
-                    started_keys.push(track);
-                } else if self.company.was_working.contains(&track) {
-                    finished_keys.push(track.clone());
-                    let Some(term) = &seat.terminal else { continue };
-                    let lines = clean_agent_output(&term.read(cx).screen_text(), 20);
-                    if lines.is_empty() {
-                        continue;
-                    }
-                    let reply = lines.join("\n");
-                    if self.company.last_captured.get(&track).is_some_and(|prev| prev == &reply) {
-                        continue;
-                    }
-                    let name = ai_label(&seat.spec.cli);
-                    captures.push((pkey.clone(), dir.clone(), None, format!("{}|{}", seat.spec.id, name), reply, track));
+                let reply = lines.join("\n");
+                if self.company.last_captured.get(&track).is_some_and(|prev| prev == &reply) {
+                    continue;
                 }
+                let name = ai_label(&seat.spec.cli);
+                captures.push((pkey.clone(), dir.clone(), format!("{}|{}", seat.spec.id, name), reply, track));
             }
         }
 
@@ -263,7 +234,7 @@ impl Inbox {
         }
 
         let mut changed = false;
-        for (pkey, dir, pid_opt, target, reply, track) in captures {
+        for (pkey, dir, target, reply, track) in captures {
             let root = store::project_root(&base, &dir);
             let (projects, active) = Self::co_projects_for(&dir);
             let empty_fresh = HashMap::new();
@@ -271,14 +242,8 @@ impl Inbox {
             let Some(engine) = company.engines.get_mut(&pkey) else { continue };
             let fresh = company.fresh.get(&pkey).unwrap_or(&empty_fresh);
             let mut host = FleetHost { company_root: root, fleet, cx, projects, active, fresh, out: Outbound::default() };
-            let wrote = match pid_opt {
-                Some(pid) => engine.capture_agent_reply(&mut host, &target, &pid, &reply),
-                None => {
-                    let (seat_id, name) = target.split_once('|').unwrap_or((&target, "Agent"));
-                    engine.append_solo_message(&mut host, seat_id, "agent", name, &reply)
-                }
-            };
-            if wrote {
+            let (seat_id, name) = target.split_once('|').unwrap_or((&target, "Agent"));
+            if engine.append_solo_message(&mut host, seat_id, "agent", name, &reply) {
                 company.last_captured.insert(track, reply);
                 changed = true;
             }

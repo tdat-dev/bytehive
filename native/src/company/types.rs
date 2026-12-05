@@ -365,4 +365,23 @@ pub enum CompanyRequest {
         #[serde(default)]
         artifact: Option<String>,
     },
+    HireStaff {
+        ts: u64,
+        from: String,
+        role: String,
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        title: Option<String>,
+        #[serde(default)]
+        department: Option<String>,
+        #[serde(default)]
+        prompt: Option<String>,
+        #[serde(default)]
+        cli: Option<String>,
+        #[serde(default)]
+        floor: Option<String>,
+        #[serde(default)]
+        room: Option<String>,
+    },
 }

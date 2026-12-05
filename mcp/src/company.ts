@@ -410,4 +410,36 @@ export function registerCompanyTools(server: McpServer, personId: string, root =
     company(root);
     return readRoomDelta(root, personId, room, mode ?? "delta");
   }));
+
+  server.registerTool("team_hire", {
+    description: "CEO only: hire a specialist (and optionally create & permanently save a new custom Role Pack) directly onto this project's team. Persists immediately to company.json and roles/<id>/ so the teammate survives restarts and appears in Direct Messages.",
+    inputSchema: {
+      role: z.string().describe("Short lowercase role id (e.g. developer, designer, qa, or a new custom role like seo-writer)"),
+      name: z.string().optional().describe("Optional human name for the teammate (e.g. Minh, Linh). Defaults to next available persona name."),
+      title: z.string().optional().describe("Role display title when creating a new custom role (e.g. SEO Content Specialist)"),
+      department: z.string().optional().describe("Department when creating a new custom role (e.g. Engineering, Product, Marketing)"),
+      prompt: z.string().optional().describe("Role system instructions when creating a new custom role (at least 2 sentences)"),
+      cli: z.string().optional().describe("AI engine id (claude, codex, gemini, opencode, antigravity). Defaults to CEO's active engine."),
+      floor: z.string().optional().describe("Target project floor id. Defaults to this project's floor."),
+      room: z.string().optional().describe("Room id to post hiring confirmation into (defaults to team-hq)."),
+    },
+  }, async ({ role, name, title, department, prompt, cli, floor, room }) => reply(() => {
+    founderOnly(company(root), personId);
+    const cleanRole = role.trim().toLowerCase().replace(/[^a-z0-9_-]/g, "-").replace(/^-+|-+$/g, "");
+    if (!cleanRole || cleanRole === "founder") throw new Error("role must be a valid non-founder role id");
+    queueRequest(root, {
+      type: "hire-staff",
+      ts: Date.now(),
+      from: personId,
+      role: cleanRole,
+      name: name?.trim() || undefined,
+      title: title?.trim() || undefined,
+      department: department?.trim() || undefined,
+      prompt: prompt?.trim() || undefined,
+      cli: cli?.trim() || undefined,
+      floor: floor?.trim() || undefined,
+      room: room?.trim() || undefined,
+    });
+    return `queued hire for role "${cleanRole}"${name?.trim() ? ` (${name.trim()})` : ""}; saved permanently to this project's team`;
+  }));
 }

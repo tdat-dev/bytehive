@@ -146,17 +146,28 @@ pub(crate) fn clean_agent_output(raw: &str, max_lines: usize) -> Vec<String> {
         .filter(|l| {
             let non_chrome = l
                 .chars()
-                .filter(|c| !matches!(c, '─' | '━' | '═' | '│' | '┃' | '╭' | '╮' | '╰' | '╯' | '┌' | '┐' | '└' | '┘' | '├' | '┤' | '┬' | '┴' | '┼' | '-' | '_' | ' '))
+                .filter(|c| {
+                    !matches!(
+                        c,
+                        '─' | '━' | '═' | '│' | '┃' | '╭' | '╮' | '╰' | '╯' | '┌' | '┐' | '└' | '┘' | '├' | '┤' | '┬' | '┴' | '┼'
+                        | '▀' | '▄' | '█' | '▌' | '▐' | '░' | '▒' | '▓' | '-' | '_' | ' '
+                    )
+                })
                 .count();
             non_chrome > 1
         })
         .filter(|l| {
             let low = l.to_ascii_lowercase();
             !matches!(*l, ">" | "›" | "$" | "#")
+                && !l.starts_with('●')
+                && !l.contains('▀')
+                && !l.contains('▄')
+                && !l.contains('█')
                 && !low.contains("? for shortcuts")
                 && !low.contains("bypass permissions")
                 && !low.contains("shift+tab to cycle")
                 && !low.contains("esc to interrupt")
+                && !low.contains("ctrl+o to expand")
         })
         .map(|l| l.trim_start_matches(['│', '┃', ' ']).trim_end_matches(['│', '┃', ' ']).to_string())
         .filter(|l| !l.is_empty())

@@ -443,3 +443,42 @@ fn group_chat_uses_selective_wake_delta_delivery_and_lossless_pins() {
     assert_eq!(r.key_points.len(), 2);
     assert_eq!(r.messages.len(), 2);
 }
+
+#[test]
+fn ceo_can_hire_and_persist_custom_specialist_via_team_hire() {
+    let mut t = T::new();
+    let proj_dir = tempfile::tempdir().unwrap();
+    let dir_str = proj_dir.path().to_string_lossy().to_string();
+    let fid = t.e.connect_project(&mut t.host, &dir_str).unwrap();
+
+    t.request(serde_json::json!({
+        "type": "hire-staff",
+        "ts": 2000,
+        "from": "founder",
+        "role": "seo-writer",
+        "name": "Linh",
+        "title": "SEO Specialist",
+        "department": "Marketing",
+        "prompt": "You optimize landing copy and metadata for search rankings.",
+        "cli": "gemini",
+        "floor": fid,
+        "room": "team-hq"
+    }));
+
+    let state = t.e.state().unwrap();
+    assert!(state.roles.iter().any(|r| r.id == "seo-writer" && r.title == "SEO Specialist"));
+    let linh = state.company.people.iter().find(|p| p.name == "Linh").expect("Linh should be hired");
+    assert_eq!(linh.role, "seo-writer");
+    assert_eq!(linh.cli, "gemini");
+    assert_eq!(linh.floor.as_deref(), Some(fid.as_str()));
+
+    // Verify saved permanently to disk (company.json + roles/seo-writer/role.json).
+    let saved_company = crate::company::store::load_company(&t.dir.path()).unwrap();
+    assert!(saved_company.people.iter().any(|p| p.name == "Linh" && p.role == "seo-writer"));
+    assert!(t.dir.path().join("roles").join("seo-writer").join("role.json").is_file());
+
+    // Confirmation pill recorded in #team-hq.
+    let view = t.e.view();
+    let hq = view.rooms.get("team-hq").expect("hq room");
+    assert!(hq.messages.iter().any(|m| m.text.contains("CEO hired Linh (SEO Specialist")));
+}

@@ -121,4 +121,5 @@ export type CompanyRequest =
   | { type: "team-post"; ts: number; from: string; job: string; stage?: string; text: string; artifact?: string }
   | { type: "stage-submit"; ts: number; from: string; job: string; stage: string; handoff: string; artifact?: string }
   | { type: "stage-verdict"; ts: number; from: string; job: string; stage: string; pass: boolean; notes: string }
-  | { type: "room-post"; ts: number; from: string; room: string; text: string; notify?: string[]; pinKind?: string; pinText?: string; resolvePin?: string; artifact?: string };
+  | { type: "room-post"; ts: number; from: string; room: string; text: string; notify?: string[]; pinKind?: string; pinText?: string; resolvePin?: string; artifact?: string }
+  | { type: "hire-staff"; ts: number; from: string; role: string; name?: string; title?: string; department?: string; prompt?: string; cli?: string; floor?: string; room?: string };

@@ -496,6 +496,7 @@ impl Engine {
     }
 
     /// Connects a project folder as a Company floor immediately.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn connect_project(&mut self, host: &mut dyn Host, dir: &str) -> Result<String, String> {
         self.running()?;
         let dir = dir.trim();

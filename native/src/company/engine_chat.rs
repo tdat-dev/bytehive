@@ -49,6 +49,7 @@ impl Engine {
     }
 
     /// Removes a project floor from the company when no specialist is currently assigned to it.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn remove_floor(&mut self, _host: &mut dyn Host, floor_id: &str) -> Result<(), String> {
         self.running()?;
         let Some(s) = &mut self.state else { return Err("Company not loaded.".into()) };
@@ -204,10 +205,11 @@ impl Engine {
                 r.auto_turns = 0;
                 r.paused_loop = false;
             }
+            let display_name = if sender.rank == Rank::Founder { "CEO".to_string() } else { sender.name.clone() };
             r.append(
                 *ts,
                 sender.id.clone(),
-                sender.name.clone(),
+                display_name,
                 sender.role.clone(),
                 msg_kind,
                 text.trim().to_string(),
@@ -286,48 +288,176 @@ impl Engine {
         self.changed();
     }
 
-    /// Persists a teammate's cleaned terminal reply into `room_id` when they answered in their CLI
-    /// without calling `room_post`, so conversations always survive app restarts.
-    /// Deduplicates against the teammate's latest message already saved in that room.
-    pub fn capture_agent_reply(&mut self, host: &mut dyn Host, room_id: &str, person_id: &str, text: &str) -> bool {
-        if self.state.is_none() {
-            return false;
-        }
-        let clean = text.trim();
-        if clean.is_empty() {
-            return false;
-        }
-        let Some(company) = self.state.as_ref().map(|s| s.company.clone()) else {
-            return false;
+    /// Handles `CompanyRequest::HireStaff` from the CEO's `team_hire` MCP tool.
+    /// Creates and saves any new custom Role Pack under `<root>/roles/<id>/`, adds the
+    /// specialist permanently to `<root>/company.json`, refreshes their prompt files,
+    /// and posts a concise confirmation banner into the active room.
+    pub(crate) fn apply_hire_staff(&mut self, host: &mut dyn Host, req: &CompanyRequest) {
+        let CompanyRequest::HireStaff { ts, from, role, name, title, department, prompt, cli, floor, room } = req else {
+            return;
         };
-        let Some(person) = person_by_id(&company, person_id).cloned() else {
-            return false;
-        };
-        let room_key = if room_id.trim().is_empty() { HQ_ROOM } else { room_id.trim() };
-        let effective_floor = room_key
-            .strip_prefix("proj-")
-            .map(str::to_string)
-            .or_else(|| person.floor.clone())
-            .or_else(|| company.floors.first().map(|f| f.id.clone()));
-        let kind = if person.rank == Rank::Founder { "ceo" } else { "specialist" };
-        let ts = host.now_ms().max(0) as u64;
-        let r = self.ensure_room_mut(&company, room_key, effective_floor.as_deref());
-        // Skip if this teammate's most recent persisted message in this room already carries the same text.
-        if r.messages
-            .iter()
-            .rev()
-            .find(|m| m.from_id == person.id)
-            .is_some_and(|m| m.text.trim() == clean || clean.ends_with(m.text.trim()))
-        {
-            return false;
+        let is_founder = self
+            .state
+            .as_ref()
+            .and_then(|s| person_by_id(&s.company, from))
+            .is_some_and(|p| p.rank == Rank::Founder);
+        if !is_founder {
+            return;
         }
-        let name = if person.rank == Rank::Founder { "CEO".to_string() } else { person.name.clone() };
-        r.append(ts, person.id.clone(), name, person.role.clone(), kind, clean, parse_mentions(clean), None, None);
-        let appended = r.messages.last().cloned();
-        let snapshot = r.clone();
-        persist_room_everywhere(&self.root, &company, &snapshot, appended.as_ref());
-        self.changed();
-        true
+        let clean_role: String = role
+            .trim()
+            .to_ascii_lowercase()
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '-' })
+            .collect::<String>()
+            .trim_matches('-')
+            .to_string();
+        if clean_role.is_empty() || clean_role == FOUNDER_ID {
+            return;
+        }
+
+        self.sync_floors(host);
+        let seats = host.seat_names();
+        let palette = ["#60a5fa", "#34d399", "#a78bfa", "#fb7185", "#38bdf8", "#f472b6", "#facc15"];
+
+        let outcome: Option<(super::super::types::Person, String, String)> = {
+            let Some(s) = &mut self.state else { return };
+            let ceo_cli = s
+                .company
+                .people
+                .iter()
+                .find(|p| p.rank == Rank::Founder)
+                .map(|p| p.cli.clone())
+                .unwrap_or_else(|| "claude".into());
+            let chosen_cli = cli
+                .as_deref()
+                .and_then(|c| crate::presets::preset(c).map(|p| p.id.to_string()))
+                .unwrap_or(ceo_cli);
+
+            // Create & persist a custom Role Pack if this role id does not exist yet.
+            let role_def = if let Some(existing) = s.roles.iter().find(|r| r.id == clean_role).cloned() {
+                if existing.rank == Rank::Founder {
+                    return;
+                }
+                existing
+            } else {
+                let pretty_title = title
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|t| !t.is_empty())
+                    .map(str::to_string)
+                    .unwrap_or_else(|| {
+                        clean_role
+                            .split(['-', '_'])
+                            .filter(|w| !w.is_empty())
+                            .map(|w| {
+                                let mut ch = w.chars();
+                                match ch.next() {
+                                    Some(first) => format!("{}{}", first.to_uppercase(), ch.as_str()),
+                                    None => String::new(),
+                                }
+                            })
+                            .collect::<Vec<_>>()
+                            .join(" ")
+                    });
+                let dept = department
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|d| !d.is_empty())
+                    .unwrap_or("Specialists")
+                    .to_string();
+                let role_prompt = prompt
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|p| !p.is_empty())
+                    .map(str::to_string)
+                    .unwrap_or_else(|| format!("You are a {pretty_title} in the {dept} department. Execute tasks assigned by the owner or CEO carefully, verify your work, and report concisely via room_post."));
+                let shirt = palette[s.roles.len() % palette.len()].to_string();
+                let new_role = super::super::types::RoleDef {
+                    id: clean_role.clone(),
+                    title: pretty_title,
+                    department: dept,
+                    rank: Rank::Staff,
+                    cli: chosen_cli.clone(),
+                    deny_tools: Vec::new(),
+                    look: super::super::types::Look {
+                        shirt,
+                        hair: "#2a2e3a".into(),
+                        prop: "none".into(),
+                        edited: None,
+                        extra: serde_json::Map::new(),
+                    },
+                    prompt: role_prompt,
+                    skills: Vec::new(),
+                    mcp_servers: Vec::new(),
+                    writable_paths: Vec::new(),
+                    handoff_template: None,
+                    memory: None,
+                };
+                if let Err(e) = super::super::roles::save_one(&self.root, &new_role) {
+                    host.log(&format!("role {clean_role} could not be saved: {e}"));
+                }
+                s.roles.push(new_role.clone());
+                s.roles.sort_by(|a, b| a.id.cmp(&b.id));
+                new_role
+            };
+
+            let floor_id = floor
+                .as_deref()
+                .and_then(|tf| s.company.floors.iter().find(|f| f.id == tf).map(|f| f.id.clone()))
+                .or_else(|| s.company.floors.first().map(|f| f.id.clone()));
+            let Some(floor_id) = floor_id else {
+                host.log("team_hire ignored: no project folder connected yet.");
+                return;
+            };
+
+            let taken: Vec<String> = s.company.people.iter().map(|p| p.name.clone()).chain(seats.iter().cloned()).collect();
+            let chosen_name = name
+                .as_deref()
+                .map(str::trim)
+                .filter(|n| !n.is_empty() && !taken.iter().any(|t| t.eq_ignore_ascii_case(n)))
+                .map(str::to_string)
+                .unwrap_or_else(|| super::owner::name_for_new(&role_def.title, &taken));
+
+            let person = super::super::types::Person {
+                id: format!("p{}", crate::board::uid("")),
+                name: chosen_name,
+                role: role_def.id.clone(),
+                rank: role_def.rank.clone(),
+                floor: Some(floor_id.clone()),
+                boss: Some(FOUNDER_ID.into()),
+                cli: chosen_cli.clone(),
+                look: role_def.look.clone(),
+                session: None,
+                worktree: None,
+                branch: None,
+                extra: serde_json::Map::new(),
+            };
+            s.company.people.push(person.clone());
+            if let Err(e) = store::save_company(&self.root, &s.company) {
+                host.log(&format!("company.json could not be saved after team_hire: {e:#}"));
+            }
+            Some((person, role_def.title, floor_id))
+        };
+
+        if let Some((person, role_title, floor_id)) = outcome {
+            self.refresh_files(host, std::slice::from_ref(&person), false);
+            let target_room = room.as_deref().map(str::trim).filter(|r| !r.is_empty()).unwrap_or(HQ_ROOM);
+            let ai_name = crate::presets::preset(&person.cli).map(|p| p.label).unwrap_or(&person.cli);
+            self.mirror_to_room(
+                target_room,
+                Some(&floor_id),
+                *ts,
+                "system",
+                "ByteHive",
+                "system",
+                "system",
+                &format!("CEO hired {} ({role_title} · {ai_name}) and saved to this project's team.", person.name),
+                None,
+                None,
+            );
+            self.changed();
+        }
     }
 
     /// Persists a message in a Quick Ask (1-Agent) chat room (`solo-<seat_id>`) so 1-Agent
