@@ -772,7 +772,7 @@ impl Inbox {
                                     .items_center()
                                     .gap(px(5.0))
                                     .child(text(ROW, ink()).child("CEO"))
-                                    .when(ceo.state == OfficeState::Working, |d| d.child(co_typing_dots(honey(), 4.5)))
+                                    .when(ceo.state == OfficeState::Working, |d| d.child(co_typing_dots("co-dots-sb-ceo", honey(), 4.5)))
                                     .when(ceo.state != OfficeState::Working, |d| d.child(div().size(px(6.0)).rounded_full().bg(c(tone)))),
                             )
                             .child(text(META, if ceo.state == OfficeState::Working { honey() } else { ink3() }).truncate().child(if ceo.state == OfficeState::Working {
@@ -847,7 +847,7 @@ impl Inbox {
                                                     .gap(px(5.0))
                                                     .min_w_0()
                                                     .child(text(ROW, ink()).truncate().child(p.name.clone()))
-                                                    .when(is_typing, |d| d.child(co_typing_dots(work(), 4.5)))
+                                                    .when(is_typing, |d| d.child(co_typing_dots(SharedString::from(format!("co-dots-sb-{}", p.id)), work(), 4.5)))
                                                     .when(!is_typing, |d| d.child(div().flex_none().size(px(6.0)).rounded_full().bg(c(tone)))),
                                             )
                                             .when(dm_count > 0 && !is_typing, |d| {
@@ -1127,7 +1127,7 @@ impl Inbox {
                         .flex()
                         .items_center()
                         .gap(px(8.0))
-                        .child(co_typing_dots(work(), 4.5))
+                        .child(co_typing_dots("co-dots-strip", work(), 4.5))
                         .child(text(META, ink3()).truncate().child(active.join("  ·  "))),
                 ),
         )
@@ -2200,7 +2200,7 @@ impl Inbox {
                             .flex()
                             .items_center()
                             .gap(px(8.0))
-                            .child(co_typing_dots(ink(), 5.5))
+                            .child(co_typing_dots(SharedString::from(format!("co-dots-solo-{index}")), ink(), 5.5))
                             .child(text(META, ink2()).child(format!("{ai} is thinking..."))),
                     ),
             );

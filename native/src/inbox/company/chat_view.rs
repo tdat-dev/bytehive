@@ -78,24 +78,52 @@ fn format_msg_day(ts_ms: u64) -> Option<String> {
     }
 }
 
-/// Animated 3-dot bouncing typing indicator (Telegram / Zalo / Google Chat / Grok style).
-pub(super) fn co_typing_dots(tone: u32, size: f32) -> Div {
-    let phase = (now_ms() / 320) % 3;
-    let mut row = div().flex().items_center().gap(px(3.5)).h(px(size + 4.0));
-    for i in 0..3u64 {
-        let active = phase == i;
-        let trail = (phase + 2) % 3 == i;
-        let op = if active { 1.0 } else if trail { 0.55 } else { 0.22 };
-        let lift = if active { 3.0 } else { 0.0 };
-        row = row.child(
-            div()
-                .size(px(size))
-                .mb(px(lift))
-                .rounded_full()
-                .bg(c(tone).opacity(op)),
-        );
+/// Pure smooth raised-cosine ripple wave (`0.0..=1.0`) for dot `index` (`0..3`) at cycle phase `delta` (`0.0..=1.0`).
+/// Each dot rises and settles smoothly across a 54% active window with a 16% stagger, matching iMessage / Grok Bot.
+pub(super) fn typing_dot_wave(delta: f32, index: u8) -> f32 {
+    let offset = index as f32 * 0.16;
+    let local = (delta - offset).rem_euclid(1.0);
+    let window = 0.54;
+    if local >= window {
+        0.0
+    } else {
+        0.5 - 0.5 * ((local / window) * std::f32::consts::TAU).cos()
     }
-    row
+}
+
+/// Smooth 60fps GPUI-animated 3-dot bouncing typing indicator (iMessage / Grok Bot wave).
+/// Uses GPUI's native `Animation::repeat_synced()` so dots glide smoothly at 60fps
+/// independent of the 700ms state-polling tick, with zero CPU cost when unmounted.
+pub(super) fn co_typing_dots(id: impl Into<ElementId>, tone: u32, size: f32) -> AnyElement {
+    let max_lift = (size * 0.52).clamp(2.2, 3.8);
+    let slot = size + 1.0;
+    let anim = Animation::new(std::time::Duration::from_millis(1150)).repeat_synced().with_max_fps(60.0);
+    div()
+        .flex()
+        .items_center()
+        .gap(px((size * 0.45).clamp(2.2, 3.5)))
+        .h(px(slot + max_lift))
+        .with_animation(id, anim, move |row, delta| {
+            let mut out = row;
+            for i in 0..3u8 {
+                let wave = typing_dot_wave(delta, i);
+                let op = 0.28 + 0.72 * wave;
+                let lift = max_lift * wave;
+                let dot_sz = size * (0.86 + 0.18 * wave);
+                out = out.child(
+                    div()
+                        .size(px(slot))
+                        .mt(px(max_lift - lift))
+                        .mb(px(lift))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(div().size(px(dot_sz)).rounded_full().bg(c(tone).opacity(op))),
+                );
+            }
+            out
+        })
+        .into_any_element()
 }
 
 fn pin_tone(kind: KeyPointKind) -> u32 {
@@ -516,7 +544,7 @@ impl Inbox {
             .flex()
             .items_center()
             .gap(px(8.0))
-            .child(co_typing_dots(ink3(), 6.5))
+            .child(co_typing_dots(SharedString::from(format!("co-dots-live-{}", person.id)), ink3(), 6.5))
             .child(
                 div()
                     .id(SharedString::from(format!("co-live-tr-{}", person.id)))
@@ -1599,4 +1627,24 @@ pub(super) fn mission_has_room_msgs(rooms: &BTreeMap<String, ChatRoom>, job_id: 
 #[allow(dead_code)]
 pub(super) fn mission_room_ref<'a>(rooms: &'a BTreeMap<String, ChatRoom>, ms: &MissionState) -> Option<&'a ChatRoom> {
     rooms.get(&mission_room_id(&ms.job_id))
+}
+
+#[cfg(test)]
+mod typing_tests {
+    use super::typing_dot_wave;
+
+    #[test]
+    fn wave_is_bounded_staggered_and_smooth() {
+        for i in 0..3u8 {
+            for step in 0..=100 {
+                let d = step as f32 / 100.0;
+                let w = typing_dot_wave(d, i);
+                assert!((0.0..=1.0001).contains(&w), "out of bounds {w} at d={d}, i={i}");
+            }
+        }
+        // Dot 0 peaks at delta = 0.27 (half of 0.54 window), while dot 2 peaks 0.32 later
+        assert!(typing_dot_wave(0.27, 0) > 0.99);
+        assert!(typing_dot_wave(0.27, 0) > typing_dot_wave(0.27, 2));
+        assert!(typing_dot_wave(0.59, 2) > 0.99);
+    }
 }
