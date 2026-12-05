@@ -1160,7 +1160,7 @@ impl Inbox {
             .border_b_1()
             .border_color(line())
             .bg(c(ground()))
-            .child(div().flex_1().min_w_0())
+            .child(div().w_0().flex_1().min_w_0())
             .child(
                 div()
                     .id("co-hq-island")
@@ -1176,32 +1176,28 @@ impl Inbox {
                         cx.notify();
                     }))
                     .flex()
+                    .flex_col()
                     .items_center()
-                    .gap(px(8.0))
-                    .child(self.co_presence_strip(m, cx))
                     .child(
                         div()
                             .flex()
-                            .flex_col()
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(4.0))
-                                    .child(text(ROW, ink()).font_weight(FontWeight::SEMIBOLD).child(format!("#{proj_name}")))
-                                    .child(text(META, ink3()).child("\u{203a}")),
-                            )
-                            .child(text(META, ink3()).child(format!("{member_label} · Team Group"))),
-                    ),
+                            .items_center()
+                            .gap(px(4.0))
+                            .child(text(ROW, ink()).font_weight(FontWeight::SEMIBOLD).child(format!("#{proj_name}")))
+                            .child(text(META, ink3()).child("\u{203a}")),
+                    )
+                    .child(text(META, ink3()).child(format!("{member_label} · Team Group"))),
             )
             .child(
                 div()
+                    .w_0()
                     .flex_1()
                     .min_w_0()
                     .flex()
                     .items_center()
                     .justify_end()
                     .gap(px(6.0))
+                    .child(self.co_presence_strip(m, cx))
                     .when(pin_count > 0, |d| {
                         d.child(
                             button(
@@ -1407,7 +1403,7 @@ impl Inbox {
             .overflow_y_scroll()
             .px(px(S6))
             .py(px(20.0))
-            .child(col);
+            .child(div().w_full().flex().justify_center().child(col));
 
         div().flex_1().min_h_0().flex().flex_col().child(header).children(pins_strip).child(feed).into_any_element()
     }
@@ -1617,7 +1613,7 @@ impl Inbox {
             .border_b_1()
             .border_color(line())
             .bg(c(ground()))
-            .child(div().flex_1().min_w_0())
+            .child(div().w_0().flex_1().min_w_0())
             .child(
                 div()
                     .id("co-mission-island")
@@ -1632,32 +1628,28 @@ impl Inbox {
                         cx.notify();
                     }))
                     .flex()
+                    .flex_col()
                     .items_center()
-                    .gap(px(8.0))
-                    .child(self.co_presence_strip(m, cx))
                     .child(
                         div()
                             .flex()
-                            .flex_col()
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(4.0))
-                                    .child(text(ROW, ink()).font_weight(FontWeight::SEMIBOLD).child(format!("#{slug}")))
-                                    .child(text(META, ink3()).child("\u{203a}")),
-                            )
-                            .child(text(META, ink3()).truncate().child(ms.summary.clone())),
-                    ),
+                            .items_center()
+                            .gap(px(4.0))
+                            .child(text(ROW, ink()).font_weight(FontWeight::SEMIBOLD).child(format!("#{slug}")))
+                            .child(text(META, ink3()).child("\u{203a}")),
+                    )
+                    .child(text(META, ink3()).truncate().child(ms.summary.clone())),
             )
             .child(
                 div()
+                    .w_0()
                     .flex_1()
                     .min_w_0()
                     .flex()
                     .items_center()
                     .justify_end()
                     .gap(px(6.0))
+                    .child(self.co_presence_strip(m, cx))
                     .child(div().px(px(9.0)).py(px(4.0)).rounded_full().bg(white_at(0.06)).child(text(META, ink2()).child(format!("{done}/{total} done")))),
             );
 
@@ -1696,7 +1688,7 @@ impl Inbox {
             .overflow_y_scroll()
             .px(px(S6))
             .py(px(20.0))
-            .child(col);
+            .child(div().w_full().flex().justify_center().child(col));
 
         div().flex_1().min_h_0().flex().flex_col().child(header).children(pins_strip).child(feed).into_any_element()
     }
@@ -1757,7 +1749,7 @@ impl Inbox {
             .border_b_1()
             .border_color(line())
             .bg(c(ground()))
-            .child(div().flex_1().min_w_0())
+            .child(div().w_0().flex_1().min_w_0())
             .child(
                 div()
                     .flex_none()
@@ -1768,6 +1760,7 @@ impl Inbox {
             )
             .child(
                 div()
+                    .w_0()
                     .flex_1()
                     .min_w_0()
                     .flex()
@@ -1783,7 +1776,7 @@ impl Inbox {
             .overflow_y_scroll()
             .px(px(S6))
             .py(px(20.0))
-            .child(col);
+            .child(div().w_full().flex().justify_center().child(col));
 
         div()
             .flex_1()
@@ -1833,7 +1826,7 @@ impl Inbox {
             .border_b_1()
             .border_color(line())
             .bg(c(ground()))
-            .child(div().flex_1().min_w_0())
+            .child(div().w_0().flex_1().min_w_0())
             .child(
                 div()
                     .id("co-dm-island")
@@ -1873,6 +1866,7 @@ impl Inbox {
             )
             .child(
                 div()
+                    .w_0()
                     .flex_1()
                     .min_w_0()
                     .flex()
@@ -2047,7 +2041,7 @@ impl Inbox {
             .overflow_y_scroll()
             .px(px(S6))
             .py(px(20.0))
-            .child(col);
+            .child(div().w_full().flex().justify_center().child(col));
 
         div().flex_1().min_h_0().flex().flex_col().child(header).children(pins_strip).child(feed).into_any_element()
     }
@@ -2085,7 +2079,7 @@ impl Inbox {
             .border_b_1()
             .border_color(line())
             .bg(c(ground()))
-            .child(div().flex_1().min_w_0())
+            .child(div().w_0().flex_1().min_w_0())
             .child(
                 div()
                     .flex_none()
@@ -2098,6 +2092,7 @@ impl Inbox {
             )
             .child(
                 div()
+                    .w_0()
                     .flex_1()
                     .min_w_0()
                     .flex()
@@ -2240,7 +2235,7 @@ impl Inbox {
             .overflow_y_scroll()
             .px(px(S6))
             .py(px(20.0))
-            .child(col);
+            .child(div().w_full().flex().justify_center().child(col));
 
         div().flex_1().min_h_0().flex().flex_col().child(header).child(scroll).into_any_element()
     }

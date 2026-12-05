@@ -289,7 +289,7 @@ impl Inbox {
                 .pl(px(64.0))
                 .child(
                     div()
-                        .max_w(px(520.0))
+                        .max_w(px(580.0))
                         .px(px(14.0))
                         .py(px(8.0))
                         .rounded_tl(px(R_BUBBLE))
@@ -340,7 +340,7 @@ impl Inbox {
         }
 
         let mut bubble = div()
-            .max_w(px(560.0))
+            .max_w(px(640.0))
             .px(px(14.0))
             .py(px(8.0))
             .rounded_tl(px(R_BUBBLE))
@@ -514,7 +514,7 @@ impl Inbox {
             .border_b_1()
             .border_color(line())
             .bg(c(ground()))
-            .child(div().flex_1().min_w_0())
+            .child(div().w_0().flex_1().min_w_0())
             .child(
                 div()
                     .id("co-proj-island")
@@ -530,32 +530,28 @@ impl Inbox {
                         cx.notify();
                     }))
                     .flex()
+                    .flex_col()
                     .items_center()
-                    .gap(px(8.0))
-                    .child(self.co_presence_strip(m, cx))
                     .child(
                         div()
                             .flex()
-                            .flex_col()
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(4.0))
-                                    .child(text(ROW, ink()).font_weight(FontWeight::SEMIBOLD).child(format!("#{floor_name}")))
-                                    .child(text(META, ink3()).child("\u{203a}")),
-                            )
-                            .child(text(META, ink3()).child(format!("{member_label} · Project Group"))),
-                    ),
+                            .items_center()
+                            .gap(px(4.0))
+                            .child(text(ROW, ink()).font_weight(FontWeight::SEMIBOLD).child(format!("#{floor_name}")))
+                            .child(text(META, ink3()).child("\u{203a}")),
+                    )
+                    .child(text(META, ink3()).child(format!("{member_label} · Project Group"))),
             )
             .child(
                 div()
+                    .w_0()
                     .flex_1()
                     .min_w_0()
                     .flex()
                     .items_center()
                     .justify_end()
                     .gap(px(6.0))
+                    .child(self.co_presence_strip(m, cx))
                     .when(pin_count > 0, |d| {
                         d.child(
                             button(
@@ -626,7 +622,7 @@ impl Inbox {
             .overflow_y_scroll()
             .px(px(S6))
             .py(px(20.0))
-            .child(col);
+            .child(div().w_full().flex().justify_center().child(col));
 
         div()
             .flex_1()

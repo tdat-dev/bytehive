@@ -122,8 +122,8 @@ pub(super) const R_CARD: f32 = 14.0;
 pub(super) const R_PANEL: f32 = 16.0;
 /// `--sand-transcript-prose-bubble-radius: 18px`.
 pub(super) const R_BUBBLE: f32 = 18.0;
-/// Grok Bot centered conversation column width.
-pub(super) const CHAT_COL_W: f32 = 720.0;
+/// Grok Bot centered conversation column width (`760-828px` desktop stage).
+pub(super) const CHAT_COL_W: f32 = 800.0;
 /// How much of a card's foot may be out of sight before it counts as below.
 pub(super) const CUT: f32 = 16.0;
 /// Grok Bot Info Pane width (`320px`).
