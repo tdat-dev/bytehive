@@ -85,6 +85,12 @@ pub struct Person {
     /// A Person id, None for the Founder.
     pub boss: Option<String>,
     pub cli: String,
+    /// Optional per-person model override (None / "default" uses role default or CLI native default).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// Optional per-person reasoning/effort override.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
     pub look: Look,
     /// What their pane runs on, so a closed pane comes back on it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -162,6 +168,8 @@ impl Company {
             floor: None,
             boss: None,
             cli: "claude".into(),
+            model: None,
+            effort: None,
             look: Look { shirt: "#f5b83d".into(), hair: "#2a2e3a".into(), prop: "none".into(), edited: None, extra: Map::new() },
             session: None,
             worktree: None,
@@ -180,6 +188,12 @@ pub struct RoleDef {
     pub department: String,
     pub rank: Rank,
     pub cli: String,
+    /// Optional default model ID for specialists hired into this role.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// Optional default reasoning/effort level for specialists hired into this role.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
     #[serde(default)]
     pub deny_tools: Vec<String>,
     pub look: Look,
@@ -244,13 +258,33 @@ pub struct PlanStage {
     pub extra: Map<String, Value>,
 }
 
-/// A role the CEO drafts in a plan. The rest of a RoleDef is the app's to set.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// A role the CEO drafts in a plan. Staff rank is always enforced by the app;
+/// Phase 4 harness fields are optional/defaulted for full backward compatibility.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct NewRole {
     pub id: String,
     pub title: String,
     pub department: String,
     pub prompt: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cli: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    #[serde(default, deserialize_with = "super::role_factory::deserialize_skill_drafts", skip_serializing_if = "Vec::is_empty")]
+    pub skills: Vec<super::role_factory::RoleSkillDraft>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mcp_servers: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub writable_paths: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub deny_tools: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handoff_template: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -353,15 +387,18 @@ pub enum CompanyRequest {
         ts: u64,
         from: String,
         room: String,
+        #[serde(default)]
         text: String,
         #[serde(default)]
-        notify: Vec<String>,
+        notify: Option<Vec<String>>,
         #[serde(default, alias = "pinKind")]
         pin_kind: Option<String>,
         #[serde(default, alias = "pinText")]
         pin_text: Option<String>,
         #[serde(default, alias = "resolvePin")]
         resolve_pin: Option<String>,
+        #[serde(default, alias = "resolvePins")]
+        resolve_pins: Vec<String>,
         #[serde(default)]
         artifact: Option<String>,
     },
@@ -380,8 +417,48 @@ pub enum CompanyRequest {
         #[serde(default)]
         cli: Option<String>,
         #[serde(default)]
+        model: Option<String>,
+        #[serde(default)]
+        effort: Option<String>,
+        #[serde(default, deserialize_with = "super::role_factory::deserialize_skill_drafts")]
+        skills: Vec<super::role_factory::RoleSkillDraft>,
+        #[serde(default, alias = "mcpServers")]
+        mcp_servers: Vec<String>,
+        #[serde(default, alias = "writablePaths")]
+        writable_paths: Vec<String>,
+        #[serde(default, alias = "denyTools")]
+        deny_tools: Vec<String>,
+        #[serde(default, alias = "handoffTemplate")]
+        handoff_template: Option<String>,
+        #[serde(default)]
+        memory: Option<String>,
+        #[serde(default, alias = "updateExisting")]
+        update_existing: Option<bool>,
+        #[serde(default)]
         floor: Option<String>,
         #[serde(default)]
         room: Option<String>,
+    },
+    TaskCreate {
+        ts: u64,
+        from: String,
+        #[serde(default)]
+        assignee: Option<String>,
+        title: String,
+        deliverable: String,
+        scope: String,
+        #[serde(default)]
+        reviewer: Option<String>,
+    },
+    TaskTransition {
+        ts: u64,
+        from: String,
+        #[serde(alias = "taskId")]
+        task_id: String,
+        action: super::kanban::TaskAction,
+        #[serde(default)]
+        note: Option<String>,
+        #[serde(default)]
+        artifact: Option<String>,
     },
 }

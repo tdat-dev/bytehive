@@ -31,8 +31,18 @@ impl Inbox {
             }
             let screen = t.screen_text();
             if job.typer.is_none() {
+                if crate::company::prompt_ready::is_feedback_survey(&screen) {
+                    if now.saturating_sub(job.last_dismiss) >= 1500
+                        && let Some(key) = crate::company::prompt_ready::survey_skip_key(&screen)
+                    {
+                        t.write_raw(key.to_vec());
+                        job.last_dismiss = now;
+                    }
+                    continue;
+                }
                 let waited = now.saturating_sub(job.started);
-                let ready = waited >= delay && t.quiet_for_ms() >= 1500 && parse_ask(&screen).is_none();
+                let prompt_ok = crate::company::prompt_ready::at_prompt(&seat.spec.cli, &screen);
+                let ready = waited >= delay && t.quiet_for_ms() >= 1500 && prompt_ok && parse_ask(&screen).is_none();
                 if !ready && waited < PROMPT_WAIT_MS {
                     continue;
                 }
@@ -50,14 +60,14 @@ impl Inbox {
     }
 
     pub(super) fn queue_job(&mut self, id: String, text: String, cx: &mut Context<Self>) {
-        self.queue_typing(Job { id, text, started: now_ms(), typer: None }, cx);
+        self.queue_typing(Job { id, text, started: now_ms(), last_dismiss: 0, typer: None }, cx);
     }
 
     /// A message for a running agent: no start delay, only the wait until
     /// it is quiet and not asking anything.
     pub(super) fn queue_message(&mut self, id: String, text: String, cx: &mut Context<Self>) {
         let started = now_ms().saturating_sub(self.prefs.job_delay * 1000);
-        self.queue_typing(Job { id, text, started, typer: None }, cx);
+        self.queue_typing(Job { id, text, started, last_dismiss: 0, typer: None }, cx);
     }
 
     pub(super) fn queue_typing(&mut self, job: Job, cx: &mut Context<Self>) {

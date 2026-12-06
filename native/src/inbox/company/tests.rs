@@ -24,6 +24,8 @@ fn person(id: &str, rank: Rank, floor: &str) -> Person {
         floor: Some(floor.into()),
         boss: Some("founder".into()),
         cli: "claude".into(),
+        model: None,
+        effort: None,
         look: Look::default(),
         session: None,
         worktree: None,
@@ -120,7 +122,7 @@ fn plan_items_list_the_plan_in_full_new_roles_word_for_word() {
         hires: vec![],
         floors: vec![FloorCards { floor: "a".into(), cards: vec!["x".into(), "y".into()] }],
         token_cap: 300_000,
-        new_roles: vec![NewRole { id: "analyst".into(), title: "Analyst".into(), department: "Data".into(), prompt: "Reads numbers.".into() }],
+        new_roles: vec![NewRole { id: "analyst".into(), title: "Analyst".into(), department: "Data".into(), prompt: "Reads numbers.".into(), ..Default::default() }],
     };
     let items = plan_items(&p, "Do it");
     let terms: Vec<&str> = items.iter().map(|(t, _, _)| t.as_str()).collect();

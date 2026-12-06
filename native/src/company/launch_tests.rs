@@ -16,6 +16,8 @@ fn role() -> RoleDef {
         department: "Marketing".into(),
         rank: Rank::Staff,
         cli: "claude".into(),
+        model: None,
+        effort: None,
         deny_tools: vec![],
         look: look(),
         prompt: "You are the marketer.".into(),
@@ -36,6 +38,8 @@ fn person() -> Person {
         floor: Some("gcare".into()),
         boss: Some(FOUNDER_ID.into()),
         cli: "claude".into(),
+        model: None,
+        effort: None,
         look: look(),
         session: None,
         worktree: None,
@@ -377,4 +381,120 @@ fn cli_launch_supports_codex_and_antigravity_role_packs() {
     assert!(ws.path().join(".cursor/rules/bytehive.mdc").is_file());
     assert!(cur_env.iter().any(|(k, v)| k == "BYTEHIVE_AGENT_ID" && v == "p1"));
     assert!(cur_env.iter().any(|(k, _)| k == "BYTEHIVE_COMPANY_ROOT"));
+}
+
+#[test]
+fn cli_launch_wires_model_and_effort_with_person_over_role_precedence() {
+    let root = tempfile::tempdir().unwrap();
+    let ws = tempfile::tempdir().unwrap();
+    let server = std::path::Path::new("C:/bytehive/mcp.mjs");
+    let r = RoleDef { model: Some("sonnet".into()), effort: Some("medium".into()), ..role() };
+    let p_inherit = person();
+    let f = person_files(root.path(), &p_inherit, &r, &company(), server).unwrap();
+
+    // Inherits role default when person.model/effort are None.
+    let (claude_inherit, _) = cli_launch("claude", ws.path().to_str().unwrap(), root.path(), &p_inherit, &r, &f, server, "C:\\Users\\t");
+    assert!(claude_inherit.windows(2).any(|w| w == ["--model", "sonnet"]), "{claude_inherit:?}");
+    assert!(claude_inherit.windows(2).any(|w| w == ["--effort", "medium"]), "{claude_inherit:?}");
+
+    // Person override wins over role default.
+    let p_override = Person { model: Some("opus".into()), effort: Some("max".into()), ..person() };
+    let (claude_over, _) = cli_launch("claude", ws.path().to_str().unwrap(), root.path(), &p_override, &r, &f, server, "C:\\Users\\t");
+    assert!(claude_over.windows(2).any(|w| w == ["--model", "opus"]), "{claude_over:?}");
+    assert!(claude_over.windows(2).any(|w| w == ["--effort", "max"]), "{claude_over:?}");
+
+    // Codex uses --model + -c model_reasoning_effort='...' and clears incompatible claude model/effort.
+    let p_codex = Person { cli: "codex".into(), model: Some("gpt-5.4".into()), effort: Some("xhigh".into()), ..person() };
+    let (codex_args, _) = cli_launch("codex", ws.path().to_str().unwrap(), root.path(), &p_codex, &role(), &f, server, "C:\\Users\\t");
+    assert!(codex_args.windows(2).any(|w| w == ["--model", "gpt-5.4"]), "{codex_args:?}");
+    assert!(codex_args.windows(2).any(|w| w == ["-c", "model_reasoning_effort='xhigh'"]), "{codex_args:?}");
+
+    // Antigravity uses --model + --effort.
+    let p_agy = Person { cli: "agy".into(), model: Some("gemini-4-neon-high".into()), effort: Some("high".into()), ..person() };
+    let (agy_args, _) = cli_launch("agy", ws.path().to_str().unwrap(), root.path(), &p_agy, &role(), &f, server, "C:\\Users\\t");
+    assert!(agy_args.windows(2).any(|w| w == ["--model", "gemini-4-neon-high"]), "{agy_args:?}");
+    assert!(agy_args.windows(2).any(|w| w == ["--effort", "high"]), "{agy_args:?}");
+
+    // Backward-compatible JSON roundtrip without model/effort fields still deserializes cleanly.
+    let legacy = r#"{"id":"p1","name":"Vy","role":"marketing","rank":"staff","floor":"gcare","boss":"founder","cli":"claude","look":{}}"#;
+    let parsed: Person = serde_json::from_str(legacy).unwrap();
+    assert_eq!(parsed.model, None);
+    assert_eq!(parsed.effort, None);
+    let ser = serde_json::to_string(&parsed).unwrap();
+    assert!(!ser.contains("\"model\""), "None model should be omitted: {ser}");
+    assert!(!ser.contains("\"effort\""), "None effort should be omitted: {ser}");
+
+    // Explicit "default" on person overrides Role Pack default so cli_launch emits neither --model nor --effort.
+    let p_reset = Person { model: Some("default".into()), effort: Some("default".into()), ..person() };
+    let (claude_reset, _) = cli_launch("claude", ws.path().to_str().unwrap(), root.path(), &p_reset, &r, &f, server, "C:\\Users\\t");
+    assert!(!claude_reset.iter().any(|a| a == "--model" || a == "--effort"), "{claude_reset:?}");
+
+    // OpenCode apply_model_override clears stale "model" when resetting to None with no owner opencode.json.
+    let lean = tempfile::tempdir().unwrap();
+    let owner = tempfile::tempdir().unwrap();
+    crate::harness::opencode::apply_model_override(lean.path(), owner.path(), Some("kaggle/DeepSeek-R1")).unwrap();
+    let oc1: Value = serde_json::from_str(&std::fs::read_to_string(lean.path().join("opencode.json")).unwrap()).unwrap();
+    assert_eq!(oc1["model"], "kaggle/DeepSeek-R1");
+    crate::harness::opencode::apply_model_override(lean.path(), owner.path(), None).unwrap();
+    let oc2: Value = serde_json::from_str(&std::fs::read_to_string(lean.path().join("opencode.json")).unwrap()).unwrap();
+    assert!(oc2.get("model").is_none(), "stale opencode model should be removed: {oc2}");
+}
+
+#[test]
+fn non_claude_clis_receive_role_skills_on_disk_and_in_prompt() {
+    let root = tempfile::tempdir().unwrap();
+    let ws = tempfile::tempdir().unwrap();
+    let server = std::path::Path::new("C:/bytehive/mcp.mjs");
+    let skill_dir = root.path().join("roles/marketing/skills/campaign-brief");
+    std::fs::create_dir_all(&skill_dir).unwrap();
+    std::fs::write(skill_dir.join("SKILL.md"), "# Campaign Brief\nDefine target audience, funnel KPI, and CTA.").unwrap();
+
+    // 1. Antigravity (`agy`) writes people/p1/skills/campaign-brief/SKILL.md and inlines compact skill into prompt.md & .agents/rules/bytehive.md
+    let p_agy = Person { cli: "agy".into(), ..person() };
+    let r = role();
+    let f_agy = person_files(root.path(), &p_agy, &r, &company(), server).unwrap();
+    assert!(root.path().join("people/p1/skills/campaign-brief/SKILL.md").is_file());
+    let prompt_agy = std::fs::read_to_string(&f_agy.prompt).unwrap();
+    assert!(prompt_agy.contains("## Role Skills"), "{prompt_agy}");
+    assert!(prompt_agy.contains("Campaign Brief"), "{prompt_agy}");
+    let _ = cli_launch("agy", ws.path().to_str().unwrap(), root.path(), &p_agy, &r, &f_agy, server, "C:\\Users\\t");
+    let rules = std::fs::read_to_string(ws.path().join(".agents/rules/bytehive.md")).unwrap();
+    assert!(rules.contains("Campaign Brief"), "agy rules file must carry Role Skills");
+
+    // 2. Codex receives Role Skills in prompt.md too; large skills (>4000 chars) switch cleanly to path index.
+    let big_body = format!("# Big Playbook\n{}", "Check every metric thoroughly. ".repeat(200));
+    std::fs::write(skill_dir.join("SKILL.md"), &big_body).unwrap();
+    let p_codex = Person { id: "p2".into(), cli: "codex".into(), ..person() };
+    let f_codex = person_files(root.path(), &p_codex, &r, &company(), server).unwrap();
+    let prompt_codex = std::fs::read_to_string(&f_codex.prompt).unwrap();
+    assert!(prompt_codex.contains("## Role Skills") && prompt_codex.contains("people/p2/skills/campaign-brief/SKILL.md"), "{prompt_codex}");
+    assert!(prompt_codex.len() < big_body.len(), "large skills should be indexed by path, not inlined whole");
+
+    // 3. Claude loads via --plugin-dir without duplicating inline Role Skills into prompt.md.
+    let p_claude = Person { id: "p3".into(), cli: "claude".into(), ..person() };
+    let f_claude = person_files(root.path(), &p_claude, &r, &company(), server).unwrap();
+    let prompt_claude = std::fs::read_to_string(&f_claude.prompt).unwrap();
+    assert!(!prompt_claude.contains("## Role Skills"), "claude uses --plugin-dir natively");
+    assert!(f_claude.plugin.is_some());
+
+    // 4. Claude plugin directory prunes deleted skills AND cleans up when all skills are removed.
+    let s2_dir = root.path().join("roles/marketing/skills/copy-qa");
+    std::fs::create_dir_all(&s2_dir).unwrap();
+    std::fs::write(s2_dir.join("SKILL.md"), "# Copy QA\nVerify headline clarity and CTA consistency.").unwrap();
+    let r_two = RoleDef { skills: vec!["campaign-brief".into(), "copy-qa".into()], ..role() };
+    let _ = person_files(root.path(), &p_claude, &r_two, &company(), server).unwrap();
+    assert!(root.path().join("people/p3/plugin/skills/campaign-brief/SKILL.md").is_file());
+    assert!(root.path().join("people/p3/plugin/skills/copy-qa/SKILL.md").is_file());
+
+    // Drop `copy-qa` -> plugin/skills/copy-qa must be pruned cleanly.
+    let r_one = RoleDef { skills: vec!["campaign-brief".into()], ..role() };
+    let _ = person_files(root.path(), &p_claude, &r_one, &company(), server).unwrap();
+    assert!(root.path().join("people/p3/plugin/skills/campaign-brief/SKILL.md").is_file());
+    assert!(!root.path().join("people/p3/plugin/skills/copy-qa").exists());
+
+    // Drop all skills -> plugin/skills directory must be removed and plugin returns None.
+    let r_none = RoleDef { skills: vec![], ..role() };
+    let f_none = person_files(root.path(), &p_claude, &r_none, &company(), server).unwrap();
+    assert!(f_none.plugin.is_none());
+    assert!(!root.path().join("people/p3/plugin/skills").exists());
 }

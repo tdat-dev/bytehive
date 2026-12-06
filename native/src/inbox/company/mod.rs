@@ -2,13 +2,30 @@
 //! ported from src/company/office/rail.ts, model.ts and office.css. A person's
 //! desk is their seat on the stage, with a crumb back here.
 
+mod activity;
+mod channel_modal;
+mod chat_actions;
+mod chat_cards;
+mod chat_media;
+mod chat_menu;
+mod chat_scroll;
+mod chat_search;
 mod chat_view;
+mod composer_nav;
+mod composer_popups;
+mod composer_strips;
+mod composer_toolbar;
+mod composer_view;
+mod delivery;
 mod demo;
 mod floors;
 mod jobs;
+mod kanban_view;
 mod look;
 mod looks;
+mod markdown;
 mod model;
+mod model_picker;
 mod office;
 mod project_picker;
 mod rail;
@@ -16,6 +33,7 @@ mod rows;
 mod source;
 mod state;
 mod studio;
+mod studio_skills;
 mod tags3d;
 mod tidy;
 mod view;

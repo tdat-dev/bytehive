@@ -73,9 +73,9 @@ fn reads_a_screen_again_only_after_new_output() {
         })
     };
     let boxed = format!("{RULE}\n> \n{RULE}");
-    assert_eq!(look(5, &boxed), (false, true));
-    assert_eq!(look(5, "anything"), (false, true), "no new output: what it said before");
-    assert_eq!(look(6, "booting"), (false, false));
+    assert_eq!(look(5, &boxed), (false, true, false));
+    assert_eq!(look(5, "anything"), (false, true, false), "no new output: what it said before");
+    assert_eq!(look(6, "booting"), (false, false, false));
     drop(look);
     assert_eq!(reads, 2);
 }

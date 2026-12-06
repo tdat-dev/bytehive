@@ -43,8 +43,9 @@ pub(in crate::inbox) enum RightPanel {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(in crate::inbox) enum CenterView {
     #[default]
-    Ceo,
+    Hq,
     ProjectRoom(String),
+    Channel(String),
     Mission(String),
     Agent(String),
     Solo(usize),
@@ -190,18 +191,26 @@ pub(in crate::inbox) struct CompanyUi {
     pub solo_mode: bool,
     /// Selected CLI when launching a Quick Solo agent.
     pub solo_cli: String,
+    /// Optional model & effort override for Quick Solo launches.
+    pub solo_model: Option<String>,
+    pub solo_effort: Option<String>,
     /// Inline "+ Add Specialist" picker state in the Team Roster sidebar.
     pub adding_specialist: bool,
     /// Selected AI CLI for the next manually hired specialist.
     pub hire_cli: String,
+    /// Optional model & effort override for the next manually hired specialist.
+    pub hire_model: Option<String>,
+    pub hire_effort: Option<String>,
     /// Cached list of preset CLI ids detected on PATH (populated once).
     pub installed_clis: Option<Vec<&'static str>>,
     /// Owner messages sent during this session, shown cleanly in the room feed.
     pub owner_log: Vec<OwnerNote>,
     /// Opt-in debug console drawer inside an Agent or Solo room (always off by default).
     pub inspect_console: bool,
-    /// Active AI engine popover target ("ceo", "solo", "hire", or a specialist person id).
+    /// Active AI engine popover target ("hdr-ceo", "hdr-proj", "hdr-agent", "composer", "hire").
     pub ai_picker: Option<String>,
+    /// State for the modular per-CLI Model & Effort picker popover.
+    pub model_picker: super::model_picker::ModelPickerUi,
     /// Subtle overflow "..." menu in the room header (Wake, Trace, Debug Console).
     pub room_menu: bool,
     /// Grok-style collapsible left channel/DM sidebar.
@@ -259,6 +268,32 @@ pub(in crate::inbox) struct CompanyUi {
     pub confirm: Option<String>,
     /// The job box, made the first time the page shows.
     pub ask: Option<Entity<TextareaState>>,
+    /// Per-room smart auto-scroll handles & unread-below counters.
+    pub chat_scroll: std::cell::RefCell<super::chat_scroll::ChatScrollBook>,
+    /// Transient "Copied ✓" state for message and code-block Copy buttons.
+    pub copy_feedback: super::chat_scroll::CopyFeedback,
+    /// Focus handle for the chat reading surface (receives focus when selecting bubble text).
+    pub chat_focus: Option<FocusHandle>,
+    /// Per-frame monotonic counter assigning reading order to selectable Markdown elements.
+    pub doc_order: std::rc::Rc<std::cell::Cell<u64>>,
+    /// Active right-click context menu for a chat bubble.
+    pub chat_menu: Option<super::chat_menu::ChatContextMenu>,
+    /// Live turn timer & activity snapshot tracker for working agents and solo seats.
+    pub activity_tracker: std::cell::RefCell<super::activity::ActivityTracker>,
+    /// Timestamps of manual Retry clicks keyed by `(room_id, msg_seq)` so timeout resets immediately.
+    pub retried_at: HashMap<(String, u64), u64>,
+    /// Keyboard highlight index for `@mention` and `/slash` composer autocomplete popups.
+    pub popup_nav: super::composer_nav::PopupNavState,
+    /// In-room `Ctrl+F` search state, filter pills, jump flash, and image lightbox path.
+    pub chat_search: super::chat_search::RoomSearchState,
+    /// Dynamic custom group channel (`ch-<slug>`) creation modal & header Manage popover state.
+    pub channel_modal: super::channel_modal::ChannelModalState,
+    /// Per-agent Owner-viewable Kanban board UI state (`Chat | Board (N)` toggle & forms).
+    pub kanban_ui: super::kanban_view::KanbanUiState,
+    /// Latest message sequence seen by Owner per room (keyed by `<project_key>:<room_id>`).
+    pub owner_seen_seq: HashMap<String, u64>,
+    /// Guard ensuring `cx.intercept_keystrokes` is registered once per `Inbox`.
+    pub key_interceptor_installed: bool,
     pub hint: String,
     /// The engine found a Job on disk at start: open on the Company once.
     pub land: bool,
@@ -351,7 +386,14 @@ impl Inbox {
     /// office one level up. The page itself stays.
     pub(in crate::inbox) fn company_escape(&mut self, cx: &mut Context<Self>) -> bool {
         let co = &mut self.company;
-        let closed_ui = co.composer_popup.take().is_some()
+        let closed_ui = co.chat_search.lightbox_path.take().is_some()
+            || std::mem::take(&mut co.channel_modal.create_open)
+            || std::mem::take(&mut co.channel_modal.manage_open)
+            || co.kanban_ui.creating_for.take().is_some()
+            || co.kanban_ui.reject_task_id.take().is_some()
+            || co.chat_menu.take().is_some()
+            || co.composer_popup.take().is_some()
+            || std::mem::take(&mut co.chat_search.open)
             || co.ai_picker.take().is_some()
             || std::mem::take(&mut co.room_menu)
             || std::mem::take(&mut co.project_menu)
@@ -369,7 +411,10 @@ impl Inbox {
             ComposerMode::Mission => format!("Plan a mission (e.g. {}) · / for commands", ask_hint(first_floor)),
             ComposerMode::Solo => "Ask 1 AI agent directly · + attach files, / for commands".to_string(),
             ComposerMode::Chat => match &self.company.center {
+                CenterView::Agent(pid) if pid == FOUNDER_ID => "Message CEO privately · + attach files, / for commands".to_string(),
                 CenterView::Agent(_) => "Message specialist directly · + attach files, / for commands".to_string(),
+                CenterView::Channel(_) => "Message channel · @ to mention members, / for commands".to_string(),
+                CenterView::Hq => "Message #team-hq · @ to mention, / for commands".to_string(),
                 _ => format!("Message #{} · @ to mention, / for commands", first_floor.unwrap_or("team-hq")),
             },
         };
@@ -423,7 +468,7 @@ impl Inbox {
         "claude".to_string()
     }
 
-    fn co_sync_seat_cli(&mut self, person_id: &str, cli_id: &str) {
+    pub(super) fn co_sync_seat_cli(&mut self, person_id: &str, cli_id: &str) {
         let Some(preset) = crate::presets::preset(cli_id) else { return };
         let Some(idx) = self.co_seat(person_id) else { return };
         if self.fleet.seats[idx].spec.cli.eq_ignore_ascii_case(preset.program) {
@@ -437,19 +482,64 @@ impl Inbox {
         self.fleet.save();
     }
 
+    /// Stops a running seat so its next wake launches with freshly persisted model/effort flags.
+    pub(super) fn co_sync_seat_model(&mut self, person_id: &str) {
+        if let Some(idx) = self.co_seat(person_id) {
+            self.fleet.stop(idx);
+        }
+    }
+
     /// Switches the AI CLI for a single team member (CEO or specialist).
     pub(super) fn co_set_person_cli(&mut self, person_id: &str, cli: &str, cx: &mut Context<Self>) {
         let r = self.co_engine(cx, |e, host| e.set_person_cli(host, person_id, cli));
         if self.co_result(r, cx) {
             self.co_sync_seat_cli(person_id, cli);
             if person_id == FOUNDER_ID {
+                let (sm, se) = crate::company::models::CliModelCatalog::sanitize_for_cli(
+                    cli,
+                    self.company.solo_model.as_deref(),
+                    self.company.solo_effort.as_deref(),
+                );
                 self.company.solo_cli = cli.to_string();
+                self.company.solo_model = sm;
+                self.company.solo_effort = se;
+                let (hm, he) = crate::company::models::CliModelCatalog::sanitize_for_cli(
+                    cli,
+                    self.company.hire_model.as_deref(),
+                    self.company.hire_effort.as_deref(),
+                );
                 self.company.hire_cli = cli.to_string();
+                self.company.hire_model = hm;
+                self.company.hire_effort = he;
                 self.prefs.default_cli = cli.to_string();
                 self.prefs.save();
             }
             let label = crate::presets::preset(cli).map(|p| p.label).unwrap_or(cli);
             self.toast(format!("AI engine switched to {label}."), cx);
+        }
+        cx.notify();
+    }
+
+    /// Updates model and/or reasoning effort for a single team member and stops their running seat
+    /// so the next wake launches cleanly with the updated CLI flags.
+    pub(super) fn co_set_person_model_effort(
+        &mut self,
+        person_id: &str,
+        model: Option<&str>,
+        effort: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
+        let r = self.co_engine(cx, |e, host| e.set_person_model_effort(host, person_id, model, effort));
+        if self.co_result(r, cx) {
+            self.co_sync_seat_model(person_id);
+            let cli = self
+                .co_active_engine()
+                .and_then(|e| e.view().company)
+                .and_then(|c| c.people.into_iter().find(|p| p.id == person_id))
+                .map(|p| p.cli)
+                .unwrap_or_else(|| self.co_preferred_cli());
+            let badge = crate::company::models::CliModelCatalog::format_engine_badge(&cli, model, effort);
+            self.toast(format!("Updated to {badge}."), cx);
         }
         cx.notify();
     }
@@ -488,8 +578,9 @@ impl Inbox {
     /// Encodes a CenterView as a stable room key persisted per project in `prefs.last_room`.
     fn encode_center_room(center: &CenterView) -> Option<String> {
         match center {
-            CenterView::Ceo => Some("hq".into()),
+            CenterView::Hq => Some("hq".into()),
             CenterView::ProjectRoom(fid) => Some(format!("proj:{fid}")),
+            CenterView::Channel(cid) => Some(format!("ch:{cid}")),
             CenterView::Mission(jid) => Some(format!("mission:{jid}")),
             CenterView::Agent(pid) => Some(format!("dm:{pid}")),
             CenterView::Solo(_) => None,
@@ -500,16 +591,50 @@ impl Inbox {
     pub(super) fn co_restore_room(&mut self, dir: &str) {
         let key = crate::company::store::project_key(dir);
         let restored = match self.prefs.last_room.get(&key).map(String::as_str) {
-            Some("hq") => CenterView::Ceo,
+            Some("hq") => CenterView::Hq,
             Some(s) if let Some(fid) = s.strip_prefix("proj:") => CenterView::ProjectRoom(fid.to_string()),
+            Some(s) if let Some(cid) = s.strip_prefix("ch:") => CenterView::Channel(cid.to_string()),
             Some(s) if let Some(jid) = s.strip_prefix("mission:") => {
                 self.company.selected_mission = Some(jid.to_string());
                 CenterView::Mission(jid.to_string())
             }
             Some(s) if let Some(pid) = s.strip_prefix("dm:") => CenterView::Agent(pid.to_string()),
-            _ => CenterView::Ceo,
+            _ => CenterView::Hq,
         };
         self.company.center = restored;
+    }
+
+    /// Composite key for per-project, per-room Owner unread tracking.
+    pub(super) fn co_seen_key(&self, room_id: &str) -> String {
+        match self.co_active_key() {
+            Some(pk) => format!("{pk}:{room_id}"),
+            None => room_id.to_string(),
+        }
+    }
+
+    /// Marks `room_id` as read by the Owner up to its latest message sequence number.
+    pub(super) fn co_mark_room_seen(&mut self, room_id: &str, latest_seq: u64) {
+        if latest_seq == 0 {
+            return;
+        }
+        let key = self.co_seen_key(room_id);
+        let entry = self.company.owner_seen_seq.entry(key).or_insert(0);
+        if latest_seq > *entry {
+            *entry = latest_seq;
+        }
+    }
+
+    /// Computes the Owner's unread badge count for `room_id` (0 if currently viewing that room).
+    pub(super) fn co_room_unread(&self, room_id: &str, rooms: &std::collections::BTreeMap<String, crate::company::chat::ChatRoom>) -> usize {
+        if self.co_active_room_id().as_deref() == Some(room_id) {
+            return 0;
+        }
+        let Some(room) = rooms.get(room_id) else {
+            return 0;
+        };
+        let key = self.co_seen_key(room_id);
+        let seen = self.company.owner_seen_seq.get(&key).copied();
+        super::chat_scroll::effective_owner_unread(room, seen)
     }
 
     /// Switches the active chat room inside the current project and persists it to `prefs.last_room`.
@@ -525,7 +650,15 @@ impl Inbox {
         }
         self.company.center = center;
         self.company.ai_picker = None;
+        self.company.composer_popup = None;
         self.company.room_menu = false;
+        self.company.channel_modal.manage_open = false;
+        self.company.kanban_ui.clear_forms();
+        if let Some(rid) = self.co_active_room_id()
+            && let Some(seq) = self.co_active_engine().and_then(|e| e.view().rooms.get(&rid).map(|r| r.latest_seq()))
+        {
+            self.co_mark_room_seen(&rid, seq);
+        }
         cx.notify();
     }
 
@@ -547,7 +680,11 @@ impl Inbox {
             self.company.right_panel = RightPanel::Decisions;
             self.company.selected_mission = None;
             self.company.ai_picker = None;
+            self.company.composer_popup = None;
             self.company.room_menu = false;
+            self.company.channel_modal.create_open = false;
+            self.company.channel_modal.manage_open = false;
+            self.company.kanban_ui.clear_forms();
             self.company.adding_specialist = false;
             self.company.studio = None;
             self.company.brain_loaded = false;
@@ -575,7 +712,11 @@ impl Inbox {
         if self.company.active_project.as_deref().is_some_and(|p| crate::presets::same_folder(p, dir)) {
             let next = self.company.project_list.first().cloned();
             self.company.active_project = next;
-            self.company.center = CenterView::Ceo;
+            self.company.center = CenterView::Hq;
+            self.company.ai_picker = None;
+            self.company.channel_modal.create_open = false;
+            self.company.channel_modal.manage_open = false;
+            self.company.kanban_ui.clear_forms();
             self.company.right_panel = RightPanel::Decisions;
             self.company.selected_mission = None;
             self.company.studio = None;
@@ -603,24 +744,36 @@ impl Inbox {
             .count()
     }
 
-    /// Applies one AI CLI across the CEO, all specialists, and all Role Packs of the ACTIVE project only.
-    pub(super) fn co_set_team_ai(&mut self, cli: &str, cx: &mut Context<Self>) {
+    /// Applies one AI CLI (and optional model/effort) across the CEO, all specialists, and all Role Packs of the ACTIVE project only.
+    pub(super) fn co_set_team_ai_config(
+        &mut self,
+        cli: &str,
+        model: Option<&str>,
+        effort: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
         let people: Vec<String> = self
             .co_active_engine()
             .and_then(|e| e.view().company)
             .map(|c| c.people.into_iter().map(|p| p.id).collect())
             .unwrap_or_default();
-        let r = self.co_engine(cx, |e, host| e.set_team_ai(host, cli));
+        let (clean_m, clean_e) = crate::company::models::CliModelCatalog::sanitize_for_cli(cli, model, effort);
+        let r = self.co_engine(cx, |e, host| e.set_team_ai_config(host, cli, clean_m.as_deref(), clean_e.as_deref()));
         if self.co_result(r, cx) {
             for pid in people {
                 self.co_sync_seat_cli(&pid, cli);
+                self.co_sync_seat_model(&pid);
             }
             self.company.solo_cli = cli.to_string();
+            self.company.solo_model = clean_m.clone();
+            self.company.solo_effort = clean_e.clone();
             self.company.hire_cli = cli.to_string();
+            self.company.hire_model = clean_m.clone();
+            self.company.hire_effort = clean_e.clone();
             self.prefs.default_cli = cli.to_string();
             self.prefs.save();
-            let label = crate::presets::preset(cli).map(|p| p.label).unwrap_or(cli);
-            self.toast(format!("All team roles on this project now use {label}."), cx);
+            let badge = crate::company::models::CliModelCatalog::format_engine_badge(cli, clean_m.as_deref(), clean_e.as_deref());
+            self.toast(format!("All team roles on this project now use {badge}."), cx);
         }
         cx.notify();
     }
@@ -850,13 +1003,30 @@ impl Inbox {
 
     /// Stops any currently running agent seat for the active room (used by the Stop button in the composer).
     pub(super) fn co_stop_active_agent(&mut self, cx: &mut Context<Self>) {
-        let target_idx = match &self.company.center {
-            CenterView::Solo(idx) if *idx < self.fleet.seats.len() => Some(*idx),
-            CenterView::Agent(pid) => self.co_seat(pid),
-            _ => self.co_seat(FOUNDER_ID),
+        let targets: Vec<usize> = match &self.company.center {
+            CenterView::Solo(idx) if *idx < self.fleet.seats.len() => vec![*idx],
+            CenterView::Agent(pid) => self.co_seat(pid).into_iter().collect(),
+            CenterView::Channel(cid) => {
+                let members: Vec<String> = self
+                    .co_active_engine()
+                    .and_then(|e| e.view().channels.into_iter().find(|c| &c.id == cid).map(|c| c.members))
+                    .unwrap_or_default();
+                let mut seats: Vec<usize> = members
+                    .iter()
+                    .filter_map(|pid| self.co_seat(pid))
+                    .filter(|&i| self.fleet.seats.get(i).is_some_and(|s| s.state(cx) == crate::inbox::State::Working))
+                    .collect();
+                if seats.is_empty() {
+                    seats = members.iter().filter_map(|pid| self.co_seat(pid)).take(1).collect();
+                }
+                seats
+            }
+            _ => self.co_seat(FOUNDER_ID).into_iter().collect(),
         };
-        if let Some(idx) = target_idx {
-            self.fleet.stop(idx);
+        if !targets.is_empty() {
+            for idx in targets {
+                self.fleet.stop(idx);
+            }
             self.toast("Stopped active agent turn.", cx);
             cx.notify();
         }
@@ -889,7 +1059,7 @@ impl Inbox {
     }
 
     /// Resolves this isolated project's single floor id from its Engine.
-    fn co_current_floor_from_engine(&self) -> Option<(String, String)> {
+    pub(super) fn co_current_floor_from_engine(&self) -> Option<(String, String)> {
         let c = self.co_active_engine()?.view().company?;
         c.floors.first().map(|f| (f.id.clone(), f.dir.clone()))
     }
@@ -921,6 +1091,11 @@ impl Inbox {
         let res = self.co_engine(cx, |e, host| e.hire_specialist(host, role_id, cli, floor.as_deref()));
         match res {
             Some(Ok(pid)) => {
+                let hm = self.company.hire_model.clone();
+                let he = self.company.hire_effort.clone();
+                if hm.is_some() || he.is_some() {
+                    let _ = self.co_engine(cx, |e, host| e.set_person_model_effort(host, &pid, hm.as_deref(), he.as_deref()));
+                }
                 self.company.adding_specialist = false;
                 self.company.ai_picker = None;
                 self.company.center = CenterView::Agent(pid);
@@ -943,6 +1118,13 @@ impl Inbox {
         let res = self.co_engine(cx, |e, host| e.hire_squad(host, role_ids, cli, floor.as_deref()));
         match res {
             Some(Ok(ids)) => {
+                let hm = self.company.hire_model.clone();
+                let he = self.company.hire_effort.clone();
+                if hm.is_some() || he.is_some() {
+                    for pid in &ids {
+                        let _ = self.co_engine(cx, |e, host| e.set_person_model_effort(host, pid, hm.as_deref(), he.as_deref()));
+                    }
+                }
                 self.company.adding_specialist = false;
                 self.company.ai_picker = None;
                 self.company.failure = None;
@@ -1032,8 +1214,9 @@ impl Inbox {
         }
         let active_floor = self.co_current_floor_from_engine().map(|(id, _)| id);
         let room_id = match &self.company.center {
-            CenterView::Ceo => crate::company::chat::HQ_ROOM.to_string(),
+            CenterView::Hq => crate::company::chat::HQ_ROOM.to_string(),
             CenterView::ProjectRoom(fid) => crate::company::chat::project_room_id(fid),
+            CenterView::Channel(cid) => cid.clone(),
             CenterView::Mission(jid) => crate::company::chat::mission_room_id(jid),
             CenterView::Agent(pid) => crate::company::chat::dm_room_id(pid),
             CenterView::Solo(_) => active_floor
@@ -1054,6 +1237,7 @@ impl Inbox {
                 self.company.reply_to = None;
                 self.company.staged_files.clear();
                 self.company.composer_popup = None;
+                self.company.chat_scroll.borrow_mut().jump_to_bottom(&room_id);
                 if ask.read(cx).value() == raw_text {
                     ask.update(cx, |a, cx| a.set_value("", window, cx));
                 }
@@ -1108,6 +1292,7 @@ impl Inbox {
         let project = self.co_active_key().unwrap_or_default();
         self.company.owner_log.push(OwnerNote { project, target: format!("solo:{seat_id}"), text: payload.clone() });
         let _ = self.co_engine(cx, |e, host| e.append_solo_message(host, &seat_id, "owner", "You", &payload));
+        self.company.chat_scroll.borrow_mut().jump_to_bottom(&format!("solo-{seat_id}"));
         self.company.reply_to = None;
         self.company.staged_files.clear();
         self.company.composer_popup = None;
@@ -1142,7 +1327,12 @@ impl Inbox {
         };
         let cli = self.co_preferred_cli();
         let (program, args, remembered) = if let Some(p) = PRESETS.iter().find(|p| p.id.eq_ignore_ascii_case(&cli) || p.program.eq_ignore_ascii_case(&cli)) {
-            let a = if self.prefs.skip_perms { p.skip_args.iter().map(|s| s.to_string()).collect() } else { Vec::new() };
+            let mut a: Vec<String> = if self.prefs.skip_perms { p.skip_args.iter().map(|s| s.to_string()).collect() } else { Vec::new() };
+            a.extend(crate::company::models::CliModelCatalog::launch_model_args(
+                p.id,
+                self.company.solo_model.as_deref(),
+                self.company.solo_effort.as_deref(),
+            ));
             (p.program.to_string(), a, p.id.to_string())
         } else {
             (cli.clone(), Vec::new(), format!("custom:{cli}"))
@@ -1397,7 +1587,7 @@ impl Inbox {
         self.company.solo_mode = false;
         self.company.composer_mode = ComposerMode::Chat;
         self.company.inspect_console = false;
-        self.company.center = if id == FOUNDER_ID { CenterView::Ceo } else { CenterView::Agent(id.clone()) };
+        self.co_set_center(CenterView::Agent(id.clone()), cx);
         if changes
             && let Some(index) = self.co_seat(&id)
         {

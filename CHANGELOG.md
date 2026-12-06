@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-06
+
+### Added
+
+- **Rich Chat Platform UX (Phase 1):** Selectable rich text across messages with drag-select, `Ctrl+C`, right-click menu, one-click `Copy` on messages and fenced code blocks, GitHub-flavored Markdown tables, checklists, blockquotes, clickable file paths/links, colored `@mention` and `#channel` pills, smart auto-scroll with unread jump pill, persisted **Thinking & Execution Steps** accordions inside chat bubbles, delivery status badges (`Queued` / `Delivering` / `Replied ✓`), keyboard navigation (`Up`/`Down`/`Tab`/`Enter`/`Esc`) for `@` and `/` popups, `Ctrl+V` clipboard image/file paste and drag-drop staging, inline quote-jump navigation, `Ctrl+F` in-room search, and live `Will wake` preview.
+- **Dynamic Channels, Strict CEO DM Isolation & Specialist Kanban (Phase 2):** Create, rename, edit members, and archive custom group channels (`ch-<slug>`) via `+ New` modal, with member-scoped `@mention` / `@channel` routing strictly separated from private 1-1 DMs (including `dm-founder` for CEO). Added per-specialist owner-viewable Kanban boards (`Ready → Doing → In Review → Done`) with Lead/QA review handoffs, self-approval protection, automatic TTL pruning of stale cards, and a Task Discipline harness that rejects ad-hoc micro-task spam.
+- **Per-CLI Model & Reasoning Effort Selector (Phase 3):** Select distinct models and reasoning effort levels per CLI (`Claude Code`, `Codex`, `Antigravity`, `OpenCode`, `Cursor Agent`) from the composer pill, room header, or Team Studio, with custom model input, Role Pack defaults, and Apply-to-all support.
+- **CEO Role-Pack Factory & Multi-CLI Role Skills (Phase 4):** Upgraded `team_hire`, `role_list`, and Team Studio so the CEO dynamically manufactures deep, 4-pillar Role Packs (Mission/Scope, SOP/Workflow, Guardrails/Anti-Patterns, Quality Rubric, handoff templates, MCP/writable path scopes, model/effort defaults, and `SKILL.md` skills) synced across Claude plugin skills, Codex/Antigravity/OpenCode harnesses, and live specialist seats.
+
+### Fixed
+
+- **Windows Startup Stability & Clean Code Composer Decomposition (Phase 5):** Decomposed `Inbox::co_chat_composer` into modular `#[inline(never)]` view/strips/popups/toolbar modules, outlined `Inbox::render` branch/overlay stack frames, and raised the Windows MSVC PE stack reserve to 8 MB (`/STACK:8388608`), eliminating main-thread stack overflows (`0xC00000FD`) on first Team Workspace render.
+- **Plain-Text Chat Bubble Wrapping & Popup Cleanup:** Removed `.min_w_0()` / zero-basis flex traps in `markdown/render.rs` that triggered GPUI `TextLayout` 1-char vertical collapse on plain-text Owner/Agent and accordion bubbles, and cleared open composer popups when switching rooms or projects.
+- **Cold-Boot Prompt Delivery & Clean Routing:** Fixed prompt-ready detection so cold-booting agents no longer drop initial prompts, eliminated internal `fleet_send` leaks into shared channels, enforced Unicode Vietnamese heading matching in the Role Pack quality gate, and pruned stale Claude plugin skill directories on role updates.
+
 ## [0.20.1] - 2026-12-06
 
 ### Added

@@ -19,6 +19,8 @@ fn test_company() -> Company {
             floor: Some(floor.into()),
             boss: Some(FOUNDER_ID.into()),
             cli: "claude".into(),
+            model: None,
+            effort: None,
             look: Look::default(),
             session: None,
             worktree: None,
@@ -111,22 +113,33 @@ fn cold_start_compacts_old_chatter_without_losing_pinned_key_points() {
 #[test]
 fn selective_wake_only_targets_mentioned_or_notified_teammates() {
     let c = test_company();
-    // Plain FYI with no mentions wakes nobody (0 tokens).
-    let none = resolve_wake_targets(&c, "p-ana", Some("app"), &[], "Updated spacing tokens.");
+    // Plain FYI with omitted notify & no mentions wakes nobody (0 tokens).
+    let none = resolve_wake_targets(&c, "p-ana", Some("app"), None, None, "Updated spacing tokens.");
     assert!(none.is_empty());
 
-    // Mentioning @Bob wakes only Bob, not Cid or CEO.
-    let bob = resolve_wake_targets(&c, "p-ana", Some("app"), &[], "Hey @Bob, check the navbar");
+    // Explicit empty notify `[]` (silent FYI) MUST NOT wake agents mentioned in prose!
+    let silent = resolve_wake_targets(&c, "p-ana", Some("app"), Some(&[]), None, "FYI @Bob and @CEO, status logged.");
+    assert!(silent.is_empty(), "explicit notify:[] must suppress prose @mention wakes");
+
+    // Omitted notify (`None`) wakes prose @mentions.
+    let bob = resolve_wake_targets(&c, "p-ana", Some("app"), None, None, "Hey @Bob, check the navbar");
     assert_eq!(bob, vec!["p-bob".to_string()]);
 
-    // Explicit notify + @CEO wakes both, deduplicated, never waking sender.
-    let both = resolve_wake_targets(&c, "p-ana", Some("app"), &["designer".into(), "Ana".into()], "@CEO please confirm");
-    assert_eq!(both, vec!["p-bob".to_string(), FOUNDER_ID.to_string()]);
+    // Explicit non-empty notify wakes strictly the notified list (ignoring extra prose @mentions).
+    let explicit_only = resolve_wake_targets(&c, "p-ana", Some("app"), Some(&["designer".into(), "Ana".into()]), None, "@CEO FYI");
+    assert_eq!(explicit_only, vec!["p-bob".to_string()]);
 
     // @team wakes CEO + all specialists on the active floor (excluding sender and other floors).
-    let team = resolve_wake_targets(&c, "owner", Some("app"), &[], "@team standup check");
+    let team = resolve_wake_targets(&c, "owner", Some("app"), None, None, "@team standup check");
     assert!(team.contains(&"founder".to_string()) && team.contains(&"p-ana".to_string()) && team.contains(&"p-bob".to_string()));
     assert!(!team.contains(&"p-cid".to_string()), "other floor specialist must not be woken");
+
+    // Custom channel `allowed_members` strictly scopes @channel/@team and @name wakes to channel members.
+    let ch_members = vec!["p-ana".to_string(), "p-bob".to_string()];
+    let ch_wake = resolve_wake_targets(&c, "owner", Some("app"), None, Some(&ch_members), "@channel review");
+    assert_eq!(ch_wake, vec!["p-ana".to_string(), "p-bob".to_string()]);
+    let outside = resolve_wake_targets(&c, "owner", Some("app"), None, Some(&ch_members), "@Cid @CEO ping");
+    assert!(outside.is_empty(), "non-members must never be woken inside a custom channel");
 }
 
 #[test]
@@ -175,4 +188,52 @@ fn load_rooms_with_fallback_restores_from_project_mirror_and_legacy_root() {
     fs::create_dir_all(&fresh_root).unwrap();
     let seeded = load_rooms_with_fallback(&fresh_root, &[], &[]);
     assert_eq!(seeded.get(HQ_ROOM).map(|r| r.messages[0].text.as_str()), Some("Old HQ chat before isolation"));
+}
+
+#[test]
+fn delete_owner_message_and_resolve_all_pins_persist_cleanly() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut room = ChatRoom::new("proj-app", "#app", Some("app".into()));
+    let (seq1, pin1) = room.append(10, "owner", "You", "owner", "decision", "Ship v1", vec![], None, Some((KeyPointKind::Decision, "Ship v1".into())));
+    let (seq2, _) = room.append(11, "p-nam", "Nam", "developer", "specialist", "On it", vec![], None, Some((KeyPointKind::Constraint, "Keep <350 LOC".into())));
+    assert_eq!(pin1.as_deref(), Some("D1"));
+    assert_eq!(room.active_key_points().len(), 2);
+
+    // Non-owner message cannot be deleted by delete_owner_message
+    assert!(!room.delete_owner_message(seq2));
+    // Owner message deletes cleanly and resolves its linked pin D1
+    assert!(room.delete_owner_message(seq1));
+    assert_eq!(room.messages.len(), 1);
+    assert_eq!(room.active_key_points().len(), 1);
+
+    // Unpin all resolves remaining active pins
+    assert_eq!(room.resolve_all_key_points("You"), 1);
+    assert!(room.active_key_points().is_empty());
+
+    save_room(tmp.path(), &room, None).unwrap();
+    let reloaded = load_all_rooms(tmp.path());
+    let got = reloaded.get("proj-app").unwrap();
+    assert_eq!(got.messages.len(), 1);
+    assert!(got.active_key_points().is_empty());
+}
+
+#[test]
+fn room_post_serde_accepts_resolve_pins_alias_and_distinguishes_notify() {
+    use crate::company::types::CompanyRequest;
+    let raw = r#"{"type":"room-post","ts":42,"from":"founder","room":"team-hq","text":"","resolvePins":["C1","D2"]}"#;
+    let parsed: CompanyRequest = serde_json::from_str(raw).expect("RoomPost with resolvePins should parse");
+    match parsed {
+        CompanyRequest::RoomPost { text, notify, resolve_pins, .. } => {
+            assert!(text.is_empty());
+            assert_eq!(notify, None);
+            assert_eq!(resolve_pins, vec!["C1".to_string(), "D2".to_string()]);
+        }
+        other => panic!("unexpected variant: {other:?}"),
+    }
+    let raw_silent = r#"{"type":"room-post","ts":43,"from":"p-nam","room":"ch-design","text":"FYI @CEO","notify":[]}"#;
+    let silent: CompanyRequest = serde_json::from_str(raw_silent).expect("RoomPost with empty notify should parse");
+    match silent {
+        CompanyRequest::RoomPost { notify, .. } => assert_eq!(notify, Some(vec![])),
+        other => panic!("unexpected variant: {other:?}"),
+    }
 }

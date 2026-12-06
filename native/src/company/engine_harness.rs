@@ -142,6 +142,8 @@ impl T {
                 floor: Some(floor.into()),
                 boss: Some("founder".into()),
                 cli: "claude".into(),
+                model: None,
+                effort: None,
                 look: Look::default(),
                 session: None,
                 worktree: None,

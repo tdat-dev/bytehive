@@ -15,6 +15,8 @@ fn person(id: &str, rank: Rank) -> Person {
         floor: Some("a".into()),
         boss: None,
         cli: "claude".into(),
+        model: None,
+        effort: None,
         look: Look::default(),
         session: None,
         worktree: None,

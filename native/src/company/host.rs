@@ -23,6 +23,8 @@ pub struct SeatView {
     pub spawning: bool,
     /// A question is on screen: a message's Enter would answer it.
     pub asking: bool,
+    /// An interactive non-destructive feedback survey is on screen (e.g. `[1] Good ... [0] Skip`).
+    pub survey: bool,
     /// At its input box, ready to be typed into.
     pub at_prompt: bool,
     pub spawned_at: Option<i64>,
@@ -130,6 +132,10 @@ pub trait Host {
     /// The project on screen, if any.
     fn active_project(&self) -> Option<Project>;
     fn seat(&self, person: &str) -> Option<SeatView>;
+    /// Optional latest structured activity snapshot for `person` (persisted onto completed replies).
+    fn seat_activity(&self, _person: &str) -> Option<super::activity::MessageActivity> {
+        None
+    }
     /// Every seat's name: a new hire must not share one.
     fn seat_names(&self) -> Vec<String>;
     /// Write a person's prompt, MCP config, plugin and settings. Gives back what
@@ -145,6 +151,8 @@ pub trait Host {
     fn type_message(&mut self, person: &str, text: &str);
     /// Esc into a person's terminal, to end their turn.
     fn interrupt(&mut self, person: &str);
+    /// Safely dismisses an interactive CLI feedback survey (`[0] Skip` / Esc) without answering permission prompts.
+    fn dismiss_survey(&mut self, _person: &str) {}
     fn folder_exists(&self, dir: &str) -> bool;
     fn session_exists(&self, dir: &str, session: &str) -> bool;
     /// Start slow work off the UI thread.

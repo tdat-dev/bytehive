@@ -3,6 +3,7 @@
 //! writable path scope, SOP prompt, and domain memory) without editing JSON by hand.
 
 use crate::company::launch::available_host_mcp_servers;
+use crate::company::models::CliModelCatalog;
 use crate::company::org::valid_role_id;
 use crate::company::types::{Look, Rank, RoleDef};
 use crate::presets::PRESETS;
@@ -21,7 +22,11 @@ pub(in crate::inbox) struct StudioState {
     pub paths_input: Entity<InputState>,
     pub prompt_input: Entity<TextareaState>,
     pub memory_input: Entity<TextareaState>,
+    pub model_input: Entity<InputState>,
     pub cli: String,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub skills_ui: super::studio_skills::StudioSkillsState,
     pub host_mcps: Vec<String>,
     pub status: Option<String>,
     pub error: Option<String>,
@@ -37,6 +42,10 @@ impl Inbox {
             return;
         }
         let first = roles.first();
+        let initial_skills = first
+            .and_then(|r| self.co_active_engine().map(|e| e.load_role_skills(r)))
+            .unwrap_or_default();
+        let skills_ui = Self::studio_skills_init(first, initial_skills, window, cx);
         let st = StudioState {
             selected_id: first.map(|r| r.id.clone()),
             creating: false,
@@ -47,7 +56,11 @@ impl Inbox {
             paths_input: cx.new(|cx| InputState::new(window, cx).placeholder("src/**, docs/**").default_value(first.map(|r| r.writable_paths.join(", ")).unwrap_or_default())),
             prompt_input: cx.new(|cx| TextareaState::new(window, cx).auto_grow(6, 14).default_value(first.map(|r| r.prompt.clone()).unwrap_or_default())),
             memory_input: cx.new(|cx| TextareaState::new(window, cx).auto_grow(3, 8).placeholder("Domain lessons learned across missions...").default_value(first.and_then(|r| r.memory.clone()).unwrap_or_default())),
+            model_input: cx.new(|cx| InputState::new(window, cx).placeholder("Default (CLI) or custom model ID").default_value(first.and_then(|r| r.model.clone()).unwrap_or_default())),
             cli: first.map(|r| r.cli.clone()).unwrap_or_else(|| self.co_preferred_cli()),
+            model: first.and_then(|r| r.model.clone()),
+            effort: first.and_then(|r| r.effort.clone()),
+            skills_ui,
             host_mcps: available_host_mcp_servers(),
             status: None,
             error: None,
@@ -56,10 +69,13 @@ impl Inbox {
     }
 
     fn studio_load_role(&mut self, role: &RoleDef, window: &mut Window, cx: &mut Context<Self>) {
+        let skills = self.co_active_engine().map(|e| e.load_role_skills(role)).unwrap_or_default();
         let Some(st) = &mut self.company.studio else { return };
         st.selected_id = Some(role.id.clone());
         st.creating = false;
         st.cli = role.cli.clone();
+        st.model = role.model.clone();
+        st.effort = role.effort.clone();
         st.status = None;
         st.error = None;
         let id = role.id.clone();
@@ -69,6 +85,7 @@ impl Inbox {
         let paths = role.writable_paths.join(", ");
         let prompt = role.prompt.clone();
         let mem = role.memory.clone().unwrap_or_default();
+        let model_val = role.model.clone().unwrap_or_default();
         st.id_input.update(cx, |i, cx| i.set_value(id, window, cx));
         st.title_input.update(cx, |i, cx| i.set_value(title, window, cx));
         st.dept_input.update(cx, |i, cx| i.set_value(dept, window, cx));
@@ -76,6 +93,8 @@ impl Inbox {
         st.paths_input.update(cx, |i, cx| i.set_value(paths, window, cx));
         st.prompt_input.update(cx, |i, cx| i.set_value(prompt, window, cx));
         st.memory_input.update(cx, |i, cx| i.set_value(mem, window, cx));
+        st.model_input.update(cx, |i, cx| i.set_value(model_val, window, cx));
+        Self::studio_skills_load(&mut st.skills_ui, role, skills, window, cx);
         cx.notify();
     }
 
@@ -85,6 +104,8 @@ impl Inbox {
         st.selected_id = None;
         st.creating = true;
         st.cli = default_cli;
+        st.model = None;
+        st.effort = None;
         st.status = None;
         st.error = None;
         st.id_input.update(cx, |i, cx| i.set_value("", window, cx));
@@ -94,11 +115,13 @@ impl Inbox {
         st.paths_input.update(cx, |i, cx| i.set_value("", window, cx));
         st.prompt_input.update(cx, |i, cx| i.set_value("You are a specialist on this team.\n\nStandard operating procedure:\n1. Read mission_status and upstream artifacts.\n2. Produce verified deliverables and call stage_submit.", window, cx));
         st.memory_input.update(cx, |i, cx| i.set_value("", window, cx));
+        st.model_input.update(cx, |i, cx| i.set_value("", window, cx));
+        Self::studio_skills_reset(&mut st.skills_ui, window, cx);
         cx.notify();
     }
 
     fn studio_save(&mut self, roles: &[RoleDef], cx: &mut Context<Self>) {
-        let Some(st) = &self.company.studio else { return };
+        let Some(st) = &mut self.company.studio else { return };
         let id = st.id_input.read(cx).value().trim().to_lowercase();
         let title = st.title_input.read(cx).value().trim().to_string();
         let dept = st.dept_input.read(cx).value().trim().to_string();
@@ -107,6 +130,11 @@ impl Inbox {
         let prompt = st.prompt_input.read(cx).value().to_string();
         let mem_raw = st.memory_input.read(cx).value().trim().to_string();
         let cli = st.cli.clone();
+        let model_typed = st.model_input.read(cx).value().trim().to_string();
+        let raw_model = (!model_typed.is_empty()).then_some(model_typed.as_str());
+        let (clean_model, clean_effort) = CliModelCatalog::sanitize_for_cli(&cli, raw_model, st.effort.as_deref());
+        let (handoff_template, skill_drafts) = Self::studio_skills_collect(&mut st.skills_ui, cx);
+        let skill_names: Vec<String> = skill_drafts.iter().map(|s| s.name.clone()).collect();
 
         if !valid_role_id(&id) {
             if let Some(st) = &mut self.company.studio {
@@ -129,16 +157,31 @@ impl Inbox {
             department: if dept.is_empty() { "Team".into() } else { dept },
             rank: existing.map(|r| r.rank.clone()).unwrap_or(Rank::Staff),
             cli,
+            model: clean_model,
+            effort: clean_effort,
             deny_tools: existing.map(|r| r.deny_tools.clone()).unwrap_or_default(),
             look: existing.map(|r| r.look.clone()).unwrap_or(Look { shirt: "#5fd08a".into(), hair: "#2a2e3a".into(), prop: "laptop".into(), edited: None, extra: Default::default() }),
             prompt,
-            skills: existing.map(|r| r.skills.clone()).unwrap_or_default(),
+            skills: skill_names,
             mcp_servers: mcps,
             writable_paths: paths,
-            handoff_template: existing.and_then(|r| r.handoff_template.clone()),
+            handoff_template,
             memory: (!mem_raw.is_empty()).then_some(mem_raw),
         };
-        let res = self.co_engine(cx, |e, host| e.save_role_pack(host, def));
+        let saved_cli = def.cli.clone();
+        let res = self.co_engine(cx, |e, host| e.save_role_pack_with_skills(host, def, &skill_drafts));
+        let ok = matches!(res, Some(Ok(())));
+        if ok {
+            let affected: Vec<String> = self
+                .co_active_engine()
+                .and_then(|e| e.view().company)
+                .map(|c| c.people.into_iter().filter(|p| p.role == id).map(|p| p.id).collect())
+                .unwrap_or_default();
+            for pid in affected {
+                self.co_sync_seat_cli(&pid, &saved_cli);
+                self.co_sync_seat_model(&pid);
+            }
+        }
         if let Some(st) = &mut self.company.studio {
             match res {
                 Some(Ok(())) => {
@@ -168,6 +211,8 @@ impl Inbox {
         let selected_id = st.selected_id.clone();
         let creating = st.creating;
         let cli_now = st.cli.clone();
+        let effort_now = st.effort.clone();
+        let model_in = st.model_input.clone();
         let host_mcps = st.host_mcps.clone();
         let status = st.status.clone();
         let error = st.error.clone();
@@ -178,6 +223,12 @@ impl Inbox {
         let paths_in = st.paths_input.clone();
         let prompt_in = st.prompt_input.clone();
         let mem_in = st.memory_input.clone();
+
+        let quality_badge = self.co_studio_quality_badge(
+            &prompt_in.read(cx).value(),
+            Some(st.skills_ui.handoff_input.read(cx).value().trim()).filter(|s| !s.is_empty()),
+        );
+        let skills_section = self.co_studio_handoff_and_skills_section(&st.skills_ui, cx);
 
         // Left: Role list
         let mut left = div()
@@ -216,7 +267,11 @@ impl Inbox {
                     .when(!active, |d| d.hover(|h| h.bg(white_at(0.05))))
                     .on_click(cx.listener(move |this, _, window, cx| this.studio_load_role(&role_clone, window, cx)))
                     .child(text(ROW, ink()).child(r.title.clone()))
-                    .child(text(META, ink3()).child(format!("{} · {}", r.department, r.cli))),
+                    .child(text(META, ink3()).child(format!(
+                        "{} · {}",
+                        r.department,
+                        CliModelCatalog::format_engine_badge(&r.cli, r.model.as_deref(), r.effort.as_deref())
+                    ))),
             );
         }
 
@@ -265,6 +320,7 @@ impl Inbox {
                     .child(text(PAGE, ink()).child(if creating { "Create Specialist Role" } else { "Edit Role Pack" }))
                     .child(button("co-save-role", "Save Role Pack", Btn::Primary, false, false).on_click(cx.listener(move |this, _, _, cx| this.studio_save(&roles_for_save, cx)))),
             )
+            .child(quality_badge)
             .children(status.map(|s| div().px(px(S3)).py(px(S2)).rounded(px(R_CONTROL)).bg(c(work()).opacity(0.14)).child(text(BODY, work()).child(s))))
             .children(error.map(|e| div().px(px(S3)).py(px(S2)).rounded(px(R_CONTROL)).bg(danger_soft()).child(text(BODY, danger()).child(e))))
             .child(
@@ -288,12 +344,19 @@ impl Inbox {
                             .child(text(META, ink3()).child("AI Engine"))
                             .child(button("co-st-apply-all", "Apply to all roles", Btn::Secondary, true, false).on_click(cx.listener({
                                 let apply_cli = cli_now.clone();
-                                move |this, _, _, cx| this.co_set_team_ai(&apply_cli, cx)
+                                let apply_e = effort_now.clone();
+                                let minp = model_in.clone();
+                                move |this, _, _, cx| {
+                                    let typed = minp.read(cx).value().trim().to_string();
+                                    let eff_m = (!typed.is_empty()).then_some(typed.as_str());
+                                    this.co_set_team_ai_config(&apply_cli, eff_m, apply_e.as_deref(), cx);
+                                }
                             }))),
                     )
                     .child(div().flex().flex_wrap().gap(px(6.0)).children(PRESETS.iter().map(|p| {
                         let on = cli_now.eq_ignore_ascii_case(p.id) || cli_now.eq_ignore_ascii_case(p.program);
                         let val = p.id.to_string();
+                        let minp = model_in.clone();
                         let installed = self.company.installed_clis.as_deref().is_none_or(|list| list.contains(&p.id));
                         div()
                             .id(SharedString::from(format!("co-st-cli-{}", p.id)))
@@ -310,15 +373,29 @@ impl Inbox {
                             .when(on, |d| d.bg(c(honey()).opacity(0.22)).text_color(c(ink())).shadow(vec![ring(c(honey()).opacity(0.6))]))
                             .when(!on, |d| d.bg(white_at(0.05)).text_color(c(ink2())).hover(|h| h.bg(white_at(0.1)).text_color(c(ink()))))
                             .when(!installed && !on, |d| d.opacity(0.45))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                if let Some(st) = &mut this.company.studio {
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                let cur_m = minp.read(cx).value().trim().to_string();
+                                let cur_ref = (!cur_m.is_empty()).then_some(cur_m.as_str());
+                                let next_m = this.company.studio.as_mut().and_then(|st| {
+                                    let (cm, ce) = CliModelCatalog::sanitize_for_cli(&val, cur_ref, st.effort.as_deref());
                                     st.cli = val.clone();
-                                }
+                                    st.model = cm.clone();
+                                    st.effort = ce;
+                                    cm
+                                });
+                                minp.update(cx, |i, cx| i.set_value(next_m.unwrap_or_default(), window, cx));
                                 cx.notify();
                             }))
                             .child(self.mark(p.program, 16.0, 4.0))
                             .child(p.label)
-                    }))),
+                    })))
+                    .child(self.co_studio_model_effort_rows(
+                        &cli_now,
+                        Some(model_in.read(cx).value().trim()).filter(|s| !s.is_empty()),
+                        effort_now.as_deref(),
+                        &model_in,
+                        cx,
+                    )),
             )
             .child(
                 div()
@@ -345,6 +422,7 @@ impl Inbox {
                     .child(text(META, ink3()).child("Role SOP & Instructions (prompt.md)"))
                     .child(field().child(Textarea::new(&prompt_in).appearance(false).with_size(px(13.0 / 0.875)))),
             )
+            .child(skills_section)
             .child(
                 div()
                     .flex()

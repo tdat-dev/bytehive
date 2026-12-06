@@ -7,6 +7,11 @@ use std::path::Path;
 fn main() {
     println!("cargo:rerun-if-changed=app.rc");
     println!("cargo:rerun-if-changed=assets/icon.ico");
+    if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+        // Match macOS/Linux's 8 MB main-thread stack reserve so GPUI debug frames
+        // never hit Windows' 1 MB default PE stack limit.
+        println!("cargo:rustc-link-arg-bins=/STACK:8388608");
+    }
     embed_resource::compile("app.rc", embed_resource::NONE).manifest_optional().expect("app icon");
     roles();
 }

@@ -8,6 +8,8 @@ import { z } from "zod";
 import { parseOwned, personById, resolveTargets, validatePlan } from "../../src/company/org";
 import type { Company, CompanyRequest, Job, JobPlan, RoleDef } from "../../src/company/types";
 import { appendLine } from "./fleet.js";
+import { registerKanbanTools } from "./kanban.js";
+import { evaluateRoleQuality, validateRolePackDraft } from "./role_factory.js";
 
 export const companyRoot = (home = os.homedir()) => process.env.BYTEHIVE_COMPANY_ROOT?.trim() || path.join(home, ".bytehive", "company");
 
@@ -82,9 +84,95 @@ export function sendAsMember(root: string, from: string, to: string | undefined,
 export function planAsFounder(root: string, from: string, job: string, plan: JobPlan, now: number): void {
   const c = company(root);
   founderOnly(c, from);
-  const errors = validatePlan(c, plan, readRoles(root));
+  const roles = readRoles(root);
+  const errors = validatePlan(c, plan, roles);
+  for (const draft of plan.newRoles ?? []) {
+    for (const err of validateRolePackDraft(draft)) {
+      if (!errors.includes(err)) errors.push(err);
+    }
+  }
   if (errors.length) throw new Error(errors.join(" "));
   queueRequest(root, { type: "plan", ts: now, from, job, plan });
+}
+
+export function listRolesSummary(root: string): unknown[] {
+  return readRoles(root).map((r) => ({
+    id: r.id,
+    title: r.title,
+    department: r.department,
+    cli: r.cli,
+    ...(r.model ? { model: r.model } : {}),
+    ...(r.effort ? { effort: r.effort } : {}),
+    skills: r.skills ?? [],
+    ...(r.mcpServers?.length ? { mcpServers: r.mcpServers } : {}),
+    ...(r.writablePaths?.length ? { writablePaths: r.writablePaths } : {}),
+    ...(r.denyTools?.length ? { denyTools: r.denyTools } : {}),
+    ...(r.handoffTemplate ? { handoffTemplate: r.handoffTemplate } : {}),
+    quality: evaluateRoleQuality(r.prompt, r.handoffTemplate),
+  }));
+}
+
+export interface HireStaffArgs {
+  role: string;
+  name?: string;
+  title?: string;
+  department?: string;
+  prompt?: string;
+  cli?: string;
+  model?: string;
+  effort?: string;
+  skills?: Array<{ name: string; content: string }>;
+  mcpServers?: string[];
+  writablePaths?: string[];
+  denyTools?: string[];
+  handoffTemplate?: string;
+  memory?: string;
+  updateExisting?: boolean;
+  floor?: string;
+  room?: string;
+}
+
+export function hireStaffAsFounder(root: string, from: string, args: HireStaffArgs, now = Date.now()): string {
+  founderOnly(company(root), from);
+  const cleanRole = args.role.trim().toLowerCase().replace(/[^a-z0-9_-]/g, "-").replace(/^-+|-+$/g, "");
+  if (!cleanRole || cleanRole === "founder") throw new Error("role must be a valid non-founder role id");
+  const existing = readRoles(root).find((r) => r.id === cleanRole);
+  if (!existing || args.updateExisting) {
+    const errs = validateRolePackDraft({
+      id: cleanRole,
+      title: args.title?.trim() || existing?.title,
+      department: args.department?.trim() || existing?.department,
+      prompt: args.prompt?.trim() || existing?.prompt,
+      handoffTemplate: args.handoffTemplate?.trim() || existing?.handoffTemplate,
+      skills: args.skills,
+    });
+    if (errs.length) throw new Error(errs.join(" "));
+  }
+  queueRequest(root, {
+    type: "hire-staff",
+    ts: now,
+    from,
+    role: cleanRole,
+    name: args.name?.trim() || undefined,
+    title: args.title?.trim() || undefined,
+    department: args.department?.trim() || undefined,
+    prompt: args.prompt?.trim() || undefined,
+    cli: args.cli?.trim() || undefined,
+    model: args.model?.trim() || undefined,
+    effort: args.effort?.trim() || undefined,
+    skills: args.skills?.length ? args.skills : undefined,
+    mcpServers: args.mcpServers?.length ? args.mcpServers : undefined,
+    writablePaths: args.writablePaths?.length ? args.writablePaths : undefined,
+    denyTools: args.denyTools?.length ? args.denyTools : undefined,
+    handoffTemplate: args.handoffTemplate?.trim() || undefined,
+    memory: args.memory?.trim() || undefined,
+    updateExisting: args.updateExisting || undefined,
+    floor: args.floor?.trim() || undefined,
+    room: args.room?.trim() || undefined,
+  });
+  return args.updateExisting && existing
+    ? `queued Role Pack upgrade for "${cleanRole}"${args.name?.trim() ? ` (+ hire ${args.name.trim()})` : ""}; synced permanently to this project's team`
+    : `queued hire for role "${cleanRole}"${args.name?.trim() ? ` (${args.name.trim()})` : ""}; saved permanently to this project's team`;
 }
 
 export function statusFor(root: string, id: string): unknown {
@@ -92,7 +180,16 @@ export function statusFor(root: string, id: string): unknown {
   const me = personById(c, id);
   const people = c.people
     .filter((p) => me?.rank === "founder" || p.floor === me?.floor || p.id === me?.boss)
-    .map(({ id: pid, name, role, rank, floor, boss }) => ({ id: pid, name, role, rank, floor, boss }));
+    .map(({ id: pid, name, role, rank, floor, boss, model, effort }) => ({
+      id: pid,
+      name,
+      role,
+      rank,
+      floor,
+      boss,
+      ...(model && model.toLowerCase() !== "default" ? { model } : {}),
+      ...(effort && effort.toLowerCase() !== "default" ? { effort } : {}),
+    }));
   const founder = me?.rank === "founder";
   return { floors: founder ? c.floors : c.floors.filter((f) => f.id === me?.floor), people, limits: c.limits, ...(founder ? { jobs: openJobs(root) } : {}) };
 }
@@ -132,10 +229,19 @@ const planSchema = {
   hires: z.array(z.object({ role: z.string(), floor: z.string() })),
   tokenCap: z.number().int().positive().optional(),
   newRoles: z.array(z.object({
-    id: z.string().describe("Short lowercase id, like data-analyst"),
+    id: z.string().describe("Short lowercase id, like revops-analyst"),
     title: z.string(),
     department: z.string(),
-    prompt: z.string().describe("What this person does and how, at least three sentences. The owner reads it before approving."),
+    prompt: z.string().describe("Deep 4-pillar SOP prompt (>=320 chars): Mission & Domain Mastery, Step-by-Step SOP & Frameworks, Hard Guardrails & Anti-Patterns, Quality Bar & Verification Rubric."),
+    cli: z.string().optional(),
+    model: z.string().optional(),
+    effort: z.string().optional(),
+    skills: z.array(z.object({ name: z.string(), content: z.string() })).optional().describe("Focused domain skills saved as roles/<id>/skills/<name>/SKILL.md"),
+    mcpServers: z.array(z.string()).optional(),
+    writablePaths: z.array(z.string()).optional(),
+    denyTools: z.array(z.string()).optional(),
+    handoffTemplate: z.string().optional().describe("Required concrete deliverables & handoff contract (>=16 chars)"),
+    memory: z.string().optional(),
   })).optional().describe("Roles to create when none fits. Staff only, saved only if the owner approves; hire them in hires by id."),
 };
 
@@ -295,9 +401,9 @@ export function registerCompanyTools(server: McpServer, personId: string, root =
   }, async () => reply(() => statusFor(root, personId)));
 
   server.registerTool("role_list", {
-    description: "Roles the Founder can hire.",
+    description: "Roles the Founder can hire, including CLI/model/effort, skills, MCP servers, writable paths, handoff template, and harness quality readiness.",
     inputSchema: {},
-  }, async () => reply(() => readRoles(root).map(({ id, title, department, skills }) => ({ id, title, department, skills }))));
+  }, async () => reply(() => listRolesSummary(root)));
 
   server.registerTool("job_plan", {
     description: "CEO only: send a Mission plan (stages + hires) for the owner to approve. Hires and pipeline execution start only after approval.",
@@ -368,20 +474,22 @@ export function registerCompanyTools(server: McpServer, personId: string, root =
   }));
 
   server.registerTool("room_post", {
-    description: "Post a concise message to a shared team group chat room (`team-hq`, `proj-<floor>`, `mission-<job>`, or `dm-<person>`). Zero-broadcast by default: leave `notify` empty for FYI updates (0 wake tokens) or name only teammates who must act next. Use `pinKind` + `pinText` to preserve key decisions, constraints, artifacts, or open questions losslessly across compactions.",
+    description: "Post a concise message to a shared team group chat room (`team-hq`, `proj-<floor>`, `ch-<slug>`, `mission-<job>`, or `dm-<person>`). Zero-broadcast by default: pass `notify: []` for silent FYI (0 wake tokens even if prose mentions `@Name`), omit `notify` to wake prose `@mentions`, or pass `notify: [...]` to wake strictly named teammates. Use `pinKind` + `pinText` only for durable decisions/constraints/specs. Pass `resolvePin`/`resolvePins` (with optional empty `text`) to silently clear resolved pins.",
     inputSchema: {
-      room: z.string().default("team-hq").describe("Room id: team-hq, proj-<floor>, mission-<job>, or dm-<person>"),
-      text: z.string().describe("Concise message for the room"),
-      notify: z.array(z.string()).optional().describe("Specific teammate names/roles to wake (empty = silent FYI, 0 extra tokens)"),
+      room: z.string().default("team-hq").describe("Room id: team-hq, proj-<floor>, ch-<slug>, mission-<job>, or dm-<person>"),
+      text: z.string().optional().default("").describe("Concise message for the room (may be omitted when only resolving pins)"),
+      notify: z.array(z.string()).optional().describe("Specific teammate names/roles to wake ([] = silent FYI, omitted = prose @mentions)"),
       pinKind: z.enum(["decision", "constraint", "artifact", "question"]).optional().describe("Pin this point to the lossless room ledger"),
       pinText: z.string().optional().describe("Short lossless summary for the pin (defaults to text)"),
-      resolvePin: z.string().optional().describe("Pin id to mark resolved (e.g. Q1)"),
+      resolvePin: z.string().optional().describe("Single pin id to mark resolved (e.g. Q1)"),
+      resolvePins: z.array(z.string()).optional().describe("Multiple pin ids to mark resolved in one call (e.g. ['A1', 'Q1'])"),
       artifact: z.string().optional().describe("Optional related file path"),
     },
-  }, async ({ room, text, notify, pinKind, pinText, resolvePin, artifact }) => reply(() => {
+  }, async ({ room, text, notify, pinKind, pinText, resolvePin, resolvePins, artifact }) => reply(() => {
     company(root);
-    const trimmed = text.trim();
-    if (!trimmed) throw new Error("text must not be empty");
+    const trimmed = (text ?? "").trim();
+    const resolvedList = [...(resolvePin ? [resolvePin] : []), ...(resolvePins ?? [])].map((s) => s.trim()).filter(Boolean);
+    if (!trimmed && resolvedList.length === 0) throw new Error("text must not be empty");
     const targetRoom = room.trim() || "team-hq";
     queueRequest(root, {
       type: "room-post",
@@ -389,21 +497,23 @@ export function registerCompanyTools(server: McpServer, personId: string, root =
       from: personId,
       room: targetRoom,
       text: trimmed,
-      notify: notify ?? [],
-      pinKind,
-      pinText,
+      ...(trimmed ? (notify !== undefined ? { notify } : {}) : { notify: [] }),
+      pinKind: trimmed ? pinKind : undefined,
+      pinText: trimmed ? pinText : undefined,
       resolvePin,
-      artifact,
+      resolvePins: resolvePins ?? [],
+      artifact: trimmed ? artifact : undefined,
     });
-    return notify?.length
-      ? `posted to #${targetRoom}; waking ${notify.join(", ")} with unread delta`
-      : `posted silently to #${targetRoom} (0 extra wake tokens)`;
+    if (!trimmed) {
+      return `resolved ${resolvedList.join(", ")} silently in #${targetRoom}`;
+    }
+    return formatRoomPostReply(targetRoom, notify);
   }));
 
   server.registerTool("room_read", {
     description: "Read a shared team chat room without reloading old context. Default `delta` mode returns only unread messages since your cursor (or lossless pinned key points + last 6 messages on cold start) and advances your cursor.",
     inputSchema: {
-      room: z.string().default("team-hq").describe("Room id: team-hq, proj-<floor>, mission-<job>"),
+      room: z.string().default("team-hq").describe("Room id: team-hq, proj-<floor>, ch-<slug>, mission-<job>, or dm-<person>"),
       mode: z.enum(["delta", "digest", "full"]).optional().default("delta").describe("delta = unread only (cheapest), digest = all active key points + last 6 msgs, full = hot window"),
     },
   }, async ({ room, mode }) => reply(() => {
@@ -412,34 +522,37 @@ export function registerCompanyTools(server: McpServer, personId: string, root =
   }));
 
   server.registerTool("team_hire", {
-    description: "CEO only: hire a specialist (and optionally create & permanently save a new custom Role Pack) directly onto this project's team. Persists immediately to company.json and roles/<id>/ so the teammate survives restarts and appears in Direct Messages.",
+    description: "CEO only: hire a specialist or manufacture/upgrade a deep production Role Pack (4-pillar prompt, SKILL.md files, handoffTemplate, MCP servers, writablePaths, model/effort, memory). Persists permanently to company.json and roles/<id>/.",
     inputSchema: {
-      role: z.string().describe("Short lowercase role id (e.g. developer, designer, qa, or a new custom role like seo-writer)"),
+      role: z.string().describe("Short lowercase role id (e.g. developer, qa, or a new custom role like revops-analyst)"),
       name: z.string().optional().describe("Optional human name for the teammate (e.g. Minh, Linh). Defaults to next available persona name."),
-      title: z.string().optional().describe("Role display title when creating a new custom role (e.g. SEO Content Specialist)"),
-      department: z.string().optional().describe("Department when creating a new custom role (e.g. Engineering, Product, Marketing)"),
-      prompt: z.string().optional().describe("Role system instructions when creating a new custom role (at least 2 sentences)"),
-      cli: z.string().optional().describe("AI engine id (claude, codex, gemini, opencode, antigravity). Defaults to CEO's active engine."),
+      title: z.string().optional().describe("Role display title when creating/upgrading a custom role"),
+      department: z.string().optional().describe("Department when creating/upgrading a custom role"),
+      prompt: z.string().optional().describe("Deep 4-pillar SOP prompt (>=320 chars): Mission & Domain Mastery, Step-by-Step SOP & Frameworks, Hard Guardrails & Anti-Patterns, Quality Bar & Verification Rubric."),
+      cli: z.string().optional().describe("AI engine id (claude, codex, gemini, opencode, agy). Defaults to CEO's active engine."),
+      model: z.string().optional().describe("Optional model ID override for this specialist. Omit for role/CLI default."),
+      effort: z.string().optional().describe("Optional reasoning/effort override (low, medium, high, xhigh, max where supported)."),
+      skills: z.array(z.object({ name: z.string(), content: z.string() })).optional().describe("Focused domain skills saved as roles/<id>/skills/<name>/SKILL.md"),
+      mcpServers: z.array(z.string()).optional().describe("Least-privilege specialist MCP server names alongside bytehive"),
+      writablePaths: z.array(z.string()).optional().describe("Domain glob paths this specialist is expected to edit"),
+      denyTools: z.array(z.string()).optional().describe("Tools explicitly denied for this role"),
+      handoffTemplate: z.string().optional().describe("Concrete deliverables & handoff contract (>=16 chars, required for new/upgraded Role Packs)"),
+      memory: z.string().optional().describe("Initial domain memory seeded into roles/<id>/memory.md"),
+      updateExisting: z.boolean().optional().describe("Set true to upgrade an existing Role Pack's harness/skills in place without duplicating the person"),
       floor: z.string().optional().describe("Target project floor id. Defaults to this project's floor."),
       room: z.string().optional().describe("Room id to post hiring confirmation into (defaults to team-hq)."),
     },
-  }, async ({ role, name, title, department, prompt, cli, floor, room }) => reply(() => {
-    founderOnly(company(root), personId);
-    const cleanRole = role.trim().toLowerCase().replace(/[^a-z0-9_-]/g, "-").replace(/^-+|-+$/g, "");
-    if (!cleanRole || cleanRole === "founder") throw new Error("role must be a valid non-founder role id");
-    queueRequest(root, {
-      type: "hire-staff",
-      ts: Date.now(),
-      from: personId,
-      role: cleanRole,
-      name: name?.trim() || undefined,
-      title: title?.trim() || undefined,
-      department: department?.trim() || undefined,
-      prompt: prompt?.trim() || undefined,
-      cli: cli?.trim() || undefined,
-      floor: floor?.trim() || undefined,
-      room: room?.trim() || undefined,
-    });
-    return `queued hire for role "${cleanRole}"${name?.trim() ? ` (${name.trim()})` : ""}; saved permanently to this project's team`;
-  }));
+  }, async (args) => reply(() => hireStaffAsFounder(root, personId, args)));
+
+  registerKanbanTools(server, personId, root, () => company(root), (req) => queueRequest(root, req), reply);
+}
+
+export function formatRoomPostReply(targetRoom: string, notify: string[] | undefined): string {
+  if (notify === undefined) {
+    return `posted to #${targetRoom}; waking any @mentioned teammates`;
+  }
+  if (notify.length === 0) {
+    return `posted silently to #${targetRoom} (0 extra wake tokens)`;
+  }
+  return `posted to #${targetRoom}; waking ${notify.join(", ")} with unread delta`;
 }

@@ -64,6 +64,8 @@ pub(super) struct OfficePerson {
     pub seated: bool,
     /// For the 3D office: the CLI they run, their look, their seat on the floor, a terminal printing.
     pub cli: String,
+    pub model: Option<String>,
+    pub effort: Option<String>,
     pub shirt: String,
     pub hair: String,
     pub prop: String,
@@ -159,6 +161,12 @@ fn to_person(p: &Person, role: Option<&RoleDef>, pane: Option<&Pane>, jobs: &[Jo
     let title = role.map_or_else(|| title_case(&p.role), |r| r.title.clone());
     // A seat is named after its role, which the line already says: name the Job instead.
     let on_seat = pane.and_then(|x| x.doing.clone()).filter(|d| *d != title);
+    let (eff_model, eff_effort) = crate::company::models::CliModelCatalog::effective(
+        p.model.as_deref(),
+        p.effort.as_deref(),
+        role.and_then(|r| r.model.as_deref()),
+        role.and_then(|r| r.effort.as_deref()),
+    );
     OfficePerson {
         id: p.id.clone(),
         name: p.name.clone(),
@@ -169,6 +177,8 @@ fn to_person(p: &Person, role: Option<&RoleDef>, pane: Option<&Pane>, jobs: &[Jo
         floor_id: p.floor.clone(),
         seated: pane.is_some(),
         cli: p.cli.clone(),
+        model: eff_model,
+        effort: eff_effort,
         shirt,
         hair,
         prop,

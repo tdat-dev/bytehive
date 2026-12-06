@@ -15,6 +15,8 @@ export interface Person {
   floor: string | null; // null for the Founder
   boss: string | null; // Person id, null for the Founder
   cli: string;
+  model?: string;
+  effort?: string;
   look: Look;
   session?: string; // what their pane runs on, so a closed pane comes back on it
   worktree?: string;
@@ -53,6 +55,8 @@ export interface RoleDef {
   department: string;
   rank: Rank;
   cli: string;
+  model?: string;
+  effort?: string;
   denyTools: string[];
   look: Look;
   prompt: string;
@@ -86,8 +90,24 @@ export interface PlanStage {
   assignee?: string;
 }
 
-/** A role the CEO drafts in a plan. The rest of a RoleDef is the app's to set. */
-export interface NewRole { id: string; title: string; department: string; prompt: string }
+export interface RoleSkillDraft { name: string; content: string }
+
+/** A role the CEO drafts in a plan. Staff rank is always enforced by the app. */
+export interface NewRole {
+  id: string;
+  title: string;
+  department: string;
+  prompt: string;
+  cli?: string;
+  model?: string;
+  effort?: string;
+  skills?: RoleSkillDraft[];
+  mcpServers?: string[];
+  writablePaths?: string[];
+  denyTools?: string[];
+  handoffTemplate?: string;
+  memory?: string;
+}
 
 export interface JobPlan {
   summary: string;
@@ -121,5 +141,7 @@ export type CompanyRequest =
   | { type: "team-post"; ts: number; from: string; job: string; stage?: string; text: string; artifact?: string }
   | { type: "stage-submit"; ts: number; from: string; job: string; stage: string; handoff: string; artifact?: string }
   | { type: "stage-verdict"; ts: number; from: string; job: string; stage: string; pass: boolean; notes: string }
-  | { type: "room-post"; ts: number; from: string; room: string; text: string; notify?: string[]; pinKind?: string; pinText?: string; resolvePin?: string; artifact?: string }
-  | { type: "hire-staff"; ts: number; from: string; role: string; name?: string; title?: string; department?: string; prompt?: string; cli?: string; floor?: string; room?: string };
+  | { type: "room-post"; ts: number; from: string; room: string; text: string; notify?: string[]; pinKind?: string; pinText?: string; resolvePin?: string; resolvePins?: string[]; artifact?: string }
+  | { type: "hire-staff"; ts: number; from: string; role: string; name?: string; title?: string; department?: string; prompt?: string; cli?: string; model?: string; effort?: string; skills?: RoleSkillDraft[]; mcpServers?: string[]; writablePaths?: string[]; denyTools?: string[]; handoffTemplate?: string; memory?: string; updateExisting?: boolean; floor?: string; room?: string }
+  | { type: "task-create"; ts: number; from: string; assignee?: string; title: string; deliverable: string; scope: string; reviewer?: string }
+  | { type: "task-transition"; ts: number; from: string; taskId: string; action: "start" | "submit_review" | "approve" | "reject"; note?: string; artifact?: string };

@@ -122,7 +122,9 @@ pub fn apply_request(s: &State, r: &CompanyRequest) -> Reduced {
         | CompanyRequest::StageSubmit { from, .. }
         | CompanyRequest::StageVerdict { from, .. }
         | CompanyRequest::RoomPost { from, .. }
-        | CompanyRequest::HireStaff { from, .. } => from,
+        | CompanyRequest::HireStaff { from, .. }
+        | CompanyRequest::TaskCreate { from, .. }
+        | CompanyRequest::TaskTransition { from, .. } => from,
     };
     let Some(from) = person_by_id(&s.company, from_id) else { return none() };
     if let CompanyRequest::Message { to, message, .. } = r {
@@ -191,7 +193,9 @@ pub fn apply_request(s: &State, r: &CompanyRequest) -> Reduced {
         | CompanyRequest::StageSubmit { .. }
         | CompanyRequest::StageVerdict { .. }
         | CompanyRequest::RoomPost { .. }
-        | CompanyRequest::HireStaff { .. } => none(),
+        | CompanyRequest::HireStaff { .. }
+        | CompanyRequest::TaskCreate { .. }
+        | CompanyRequest::TaskTransition { .. } => none(),
     }
 }
 

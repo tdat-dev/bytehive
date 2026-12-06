@@ -15,6 +15,19 @@ impl Inbox {
     pub(in crate::inbox) fn company_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         self.co_sync_theme(cx);
         self.co_ensure_projects();
+        self.company.doc_order.set(0);
+        let chat_focus = self.company.chat_focus.get_or_insert_with(|| cx.focus_handle()).clone();
+        if !self.company.key_interceptor_installed {
+            self.company.key_interceptor_installed = true;
+            let weak = cx.entity().downgrade();
+            let sub = cx.intercept_keystrokes(move |ev: &KeystrokeEvent, window, cx| {
+                let handled = weak.update(cx, |this, cx| this.co_intercept_keystroke(ev, window, cx)).unwrap_or(false);
+                if handled {
+                    cx.stop_propagation();
+                }
+            });
+            self.company.subs.push(sub);
+        }
         if self.company.ask.is_none() {
             let ask = cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 10).submit_on_enter(true));
             let sub = cx.subscribe_in(&ask, window, |this, _, event: &InputEvent, window, cx| match event {
@@ -39,13 +52,20 @@ impl Inbox {
             cx.on_next_frame(window, |_, _, cx| cx.notify());
         }
 
-        let (missions, roles, rooms) = self
+        let (missions, roles, rooms, channels, kanban) = self
             .co_active_engine()
             .map(|e| {
                 let v = e.view();
-                (v.missions, v.roles, v.rooms)
+                (v.missions, v.roles, v.rooms, v.channels, v.kanban)
             })
             .unwrap_or_default();
+
+        if self.company.page_tab == TeamTab::Workspace
+            && let Some(active_rid) = self.co_active_room_id()
+            && let Some(latest) = rooms.get(&active_rid).map(|r| r.latest_seq())
+        {
+            self.co_mark_room_seen(&active_rid, latest);
+        }
 
         // A confirm or a menu for a job that has gone goes with it.
         if let Some(m) = &snap.model {
@@ -89,7 +109,7 @@ impl Inbox {
             TeamTab::Brain => self.co_brain(window, cx),
             TeamTab::Workspace => {
                 let left_and_center: AnyElement = match &snap.model {
-                    Some(m) => self.co_workspace(m, &missions, &roles, &rooms, compact, cx),
+                    Some(m) => self.co_workspace(m, &missions, &roles, &rooms, &channels, &kanban, compact, cx),
                     None => div()
                         .flex_1()
                         .min_w_0()
@@ -243,6 +263,9 @@ impl Inbox {
             .child(tab_body)
             .into_any_element();
 
+        let chat_menu = self.co_chat_context_menu(window, cx);
+        let lightbox = self.co_lightbox_modal(cx);
+        let channel_modal = snap.model.as_ref().and_then(|m| self.co_channel_create_modal(m, cx));
         div()
             .relative()
             .size_full()
@@ -251,17 +274,25 @@ impl Inbox {
             .bg(c(ground()))
             .text_color(c(ink()))
             .font_family("Geist")
+            .track_focus(&chat_focus)
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
+                this.co_stage_paths(paths.paths(), Some(window), cx);
+            }))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| {
-                    if this.company.menu.take().is_some() {
+                    if this.company.menu.take().is_some() || this.company.chat_menu.take().is_some() {
                         cx.notify();
                     }
                 }),
             )
+            .child(gpui_kit::base::TextSelectionLayer)
             .child(self.co_bar(needs, at_floor, cx))
             .child(main_row)
             .children(confirm)
+            .children(chat_menu)
+            .children(lightbox)
+            .children(channel_modal)
             .into_any_element()
     }
 

@@ -21,24 +21,27 @@ pub fn valid_role_id(id: &str) -> bool {
     shape && !device
 }
 
-/// A drafted role as the app will run it: staff on Claude with nothing denied, whatever
-/// the plan's JSON says. Only the four fields of a draft are the CEO's to set.
+/// A drafted role as the app will run it: always Staff rank, preset-validated CLI,
+/// sanitized model/effort, and validated skill slugs.
 pub fn from_draft(d: &NewRole) -> RoleDef {
-    RoleDef {
-        id: d.id.clone(),
-        title: d.title.clone(),
-        department: d.department.clone(),
-        prompt: d.prompt.clone(),
-        rank: Rank::Staff,
-        cli: "claude".into(),
-        deny_tools: Vec::new(),
-        look: Look { shirt: "#7d8b99".into(), hair: "#2a2e3a".into(), prop: "none".into(), edited: None, ..Default::default() },
-        skills: Vec::new(),
-        mcp_servers: Vec::new(),
-        writable_paths: Vec::new(),
-        handoff_template: None,
-        memory: None,
-    }
+    let draft = super::role_factory::RolePackDraft {
+        id: &d.id,
+        title: &d.title,
+        department: &d.department,
+        cli: d.cli.as_deref().unwrap_or("claude"),
+        model: d.model.as_deref(),
+        effort: d.effort.as_deref(),
+        prompt: &d.prompt,
+        handoff_template: d.handoff_template.as_deref(),
+        memory: d.memory.as_deref(),
+        skills: &d.skills,
+        mcp_servers: &d.mcp_servers,
+        writable_paths: &d.writable_paths,
+        deny_tools: &d.deny_tools,
+    };
+    let mut def = super::role_factory::RolePackFactory::build_role_def(&draft, None, 0);
+    def.look = Look { shirt: "#7d8b99".into(), hair: "#2a2e3a".into(), prop: "none".into(), edited: None, ..Default::default() };
+    def
 }
 
 /// The cap a plan runs under: its own, inside the owner's limit, never above it.
@@ -143,24 +146,35 @@ pub fn floor_contact<'a>(c: &'a Company, floor: &str) -> Option<&'a Person> {
     here.iter().find(|p| p.rank == Rank::Lead).or(here.first()).copied()
 }
 
-/// What is wrong with the roles a plan drafts. They run with skip permissions, so
-/// nothing here can be left to the Founder.
+/// What is wrong with the roles a plan drafts. Enforces both identity safety and the
+/// Phase 4 Role-Pack Factory quality gate (4 pillars, >=320 chars, handoffTemplate, safe skills).
 fn draft_errors(drafts: &[NewRole], roles: &[RoleDef]) -> Vec<String> {
     let mut errors = Vec::new();
     for (i, d) in drafts.iter().enumerate() {
-        let id = &d.id;
-        if !valid_role_id(id) {
-            errors.push(format!("Role {id} refused: an id is 2 to 31 lowercase letters, digits or dashes, starting with a letter, and not a Windows device name."));
-        } else if id == FOUNDER_ID {
-            errors.push("Role founder refused: the company has one.".into());
-        } else if roles.iter().any(|r| &r.id == id) {
-            errors.push(format!("Role {id} refused: that role exists already. Use it, or pick another id."));
-        } else if drafts.iter().position(|x| &x.id == id) != Some(i) {
-            errors.push(format!("Role {id} is in the plan twice."));
+        let id = d.id.trim();
+        let pack = super::role_factory::RolePackDraft {
+            id,
+            title: &d.title,
+            department: &d.department,
+            cli: d.cli.as_deref().unwrap_or("claude"),
+            model: d.model.as_deref(),
+            effort: d.effort.as_deref(),
+            prompt: &d.prompt,
+            handoff_template: d.handoff_template.as_deref(),
+            memory: d.memory.as_deref(),
+            skills: &d.skills,
+            mcp_servers: &d.mcp_servers,
+            writable_paths: &d.writable_paths,
+            deny_tools: &d.deny_tools,
+        };
+        if let Err(mut errs) = super::role_factory::RolePackValidator::validate_new_role_pack(&pack) {
+            errors.append(&mut errs);
         }
-        for (field, value) in [("title", &d.title), ("department", &d.department), ("prompt", &d.prompt)] {
-            if value.trim().is_empty() {
-                errors.push(format!("Role {id} has no {field}."));
+        if valid_role_id(id) && id != FOUNDER_ID {
+            if roles.iter().any(|r| r.id == id) {
+                errors.push(format!("Role {id} refused: that role exists already. Use it, or pick another id."));
+            } else if drafts.iter().position(|x| x.id.trim() == id) != Some(i) {
+                errors.push(format!("Role {id} is in the plan twice."));
             }
         }
     }
@@ -355,6 +369,8 @@ pub fn apply_hires(
             floor: Some(h.floor.clone()),
             boss: Some(boss),
             cli: role.cli.clone(),
+            model: role.model.clone(),
+            effort: role.effort.clone(),
             look: role.look.clone(),
             session: None,
             worktree: None,

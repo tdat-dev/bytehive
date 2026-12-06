@@ -184,7 +184,14 @@ fn places_nothing_when_the_plan_no_longer_holds_and_says_why() {
 
 fn drafting() -> JobPlan {
     JobPlan {
-        new_roles: Some(vec![NewRole { id: "analyst".into(), title: "A".into(), department: "A".into(), prompt: "Reads numbers and says what they mean.".into() }]),
+        new_roles: Some(vec![NewRole {
+            id: "analyst".into(),
+            title: "A".into(),
+            department: "A".into(),
+            prompt: crate::company::role_factory::tests::strong_prompt(),
+            handoff_template: Some("## Summary\n- Findings & metrics\n## Verification\n- Audited queries".into()),
+            ..Default::default()
+        }]),
         ..hiring("analyst", "a")
     }
 }
@@ -200,7 +207,7 @@ fn a_drafted_role_is_not_on_disk_until_the_owner_approves_and_then_the_hire_runs
     assert_eq!((def["id"].as_str(), def["rank"].as_str(), def["cli"].as_str()), (Some("analyst"), Some("staff"), Some("claude")));
     assert_eq!(def["denyTools"], json!([]));
     assert!(def.get("prompt").is_none());
-    assert_eq!(file(&t, "prompt.md").unwrap(), "Reads numbers and says what they mean.");
+    assert_eq!(file(&t, "prompt.md").unwrap(), crate::company::role_factory::tests::strong_prompt());
     let hire = t.person(|p| p.role == "analyst");
     assert!(t.host.spawned.contains(&hire.name));
 }
@@ -459,7 +466,9 @@ fn ceo_can_hire_and_persist_custom_specialist_via_team_hire() {
         "name": "Linh",
         "title": "SEO Specialist",
         "department": "Marketing",
-        "prompt": "You optimize landing copy and metadata for search rankings.",
+        "prompt": crate::company::role_factory::tests::strong_prompt(),
+        "handoffTemplate": "## Summary\n- SEO changes & metadata\n## Verification\n- Audit checklist passed",
+        "skills": [{"name": "seo-metadata", "content": "# SEO Metadata\nAudit title tags, meta descriptions, canonical URLs, and structured data."}],
         "cli": "gemini",
         "floor": fid,
         "room": "team-hq"

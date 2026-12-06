@@ -18,6 +18,8 @@ fn company() -> Company {
         floor: Some("gcare".into()),
         boss: Some(FOUNDER_ID.into()),
         cli: "claude".into(),
+        model: None,
+        effort: None,
         look: Look::default(),
         session: None,
         worktree: None,

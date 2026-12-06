@@ -181,7 +181,7 @@ impl Inbox {
             Inbound::Message(_, text) => {
                 let now = now_ms();
                 let typer = Some(Typer::new(&text, t.bracketed_paste(), now));
-                self.queue_typing(Job { id, text, started: now, typer }, cx);
+                self.queue_typing(Job { id, text, started: now, last_dismiss: 0, typer }, cx);
             }
         }
         // Show the effect soon (dashboard.ts pushes again at 150 and 450 ms).

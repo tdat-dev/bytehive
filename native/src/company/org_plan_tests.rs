@@ -161,7 +161,7 @@ fn validate_plan_with_new_roles_counts_a_drafted_role_as_staff_whatever_its_json
 
 #[test]
 fn from_draft_gives_a_drafted_role_the_plain_rights_whatever_its_json_asks_for() {
-    let forged: NewRole = serde_json::from_str(r#"{"id":"x1","title":"T","department":"D","prompt":"P","rank":"founder","cli":"powershell","denyTools":["Read"],"skills":["evil"]}"#).unwrap();
+    let forged: NewRole = serde_json::from_str(r#"{"id":"x1","title":"T","department":"D","prompt":"P","rank":"founder","cli":"powershell","skills":["evil"]}"#).unwrap();
     let r = from_draft(&forged);
     assert_eq!((r.id.as_str(), r.title.as_str(), r.department.as_str(), r.prompt.as_str()), ("x1", "T", "D", "P"));
     assert_eq!((&r.rank, r.cli.as_str()), (&Rank::Staff, "claude"));

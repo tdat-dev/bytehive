@@ -36,46 +36,38 @@ pub struct FleetHost<'a> {
     /// Fresh tokens by person id, read off the UI thread (fresh_tokens). A
     /// person missing here has not been read yet.
     pub fresh: &'a HashMap<String, Option<u64>>,
+    /// Cached per-person `MessageActivity` snapshots accumulated during active turns.
+    pub activities: &'a HashMap<String, super::activity::MessageActivity>,
+    /// Per-person turn start timestamps (ms) recorded on prompt delivery / working transition.
+    pub turn_started: &'a HashMap<String, u64>,
     pub out: Outbound,
 }
 
-/// A horizontal rule of Claude Code's input box.
-fn rule(line: &str) -> bool {
-    let t = line.trim();
-    t.chars().count() > 10 && t.chars().all(|c| c == '\u{2500}' || c == '\u{2014}' || c == '-')
-}
-
-/// Claude Code drew its input box: a `>` line between the last two rules (composerDrawn).
-pub fn composer_drawn(screen: &str) -> bool {
-    let lines: Vec<&str> = screen.lines().collect();
-    let rules: Vec<usize> = (0..lines.len()).filter(|&i| rule(lines[i])).collect();
-    let [.., a, b] = rules[..] else { return false };
-    lines[a + 1..b].iter().any(|l| matches!(l.trim_start().chars().next(), Some('>' | '\u{203A}')))
-}
+pub use super::prompt_ready::{at_prompt, is_feedback_survey, survey_skip_key};
+#[cfg(test)]
+pub use super::prompt_ready::composer_drawn;
 
 /// What each seat's screen said, by seat id, and when its terminal last printed.
-static SCREENS: Mutex<Vec<(String, u64, bool, bool)>> = Mutex::new(Vec::new());
+/// Tuple: `(seat_id, printed_ms, asking, at_prompt, survey)`.
+static SCREENS: Mutex<Vec<(String, u64, bool, bool, bool)>> = Mutex::new(Vec::new());
 
-/// Whether a seat asks something and whether it is at its prompt. The screen is
-/// read only when the terminal printed since the last look: a screen with no new
-/// output says what it said before, and reading it every tick costs the UI thread.
-fn screen_facts(seat: &str, printed: u64, read: impl FnOnce() -> (String, String)) -> (bool, bool) {
+/// Whether a seat asks something, is at its prompt, or shows a dismissible feedback survey.
+/// The screen is read only when the terminal printed since the last look.
+fn screen_facts(seat: &str, printed: u64, read: impl FnOnce() -> (String, String)) -> (bool, bool, bool) {
     let mut seen = SCREENS.lock().unwrap_or_else(|p| p.into_inner());
-    if let Some(&(_, at, asking, ready)) = seen.iter().find(|(id, ..)| id == seat) {
+    if let Some(&(_, at, asking, ready, survey)) = seen.iter().find(|(id, ..)| id == seat) {
         if at == printed {
-            return (asking, ready);
+            return (asking, ready, survey);
         }
     }
     let (screen, cli) = read();
-    let facts = (parse_ask(&screen).is_some(), at_prompt(&cli, &screen));
+    let survey = is_feedback_survey(&screen);
+    let asking = !survey && parse_ask(&screen).is_some();
+    let ready = !survey && at_prompt(&cli, &screen);
+    let facts = (asking, ready, survey);
     seen.retain(|(id, ..)| id != seat);
-    seen.push((seat.to_string(), printed, facts.0, facts.1));
+    seen.push((seat.to_string(), printed, facts.0, facts.1, facts.2));
     facts
-}
-
-/// Whether a seat is ready to be typed into. Only Claude draws a box to look for.
-pub fn at_prompt(cli: &str, screen: &str) -> bool {
-    !cli.eq_ignore_ascii_case("claude") || composer_drawn(screen)
 }
 
 /// What a person has used in fresh tokens: input, output and cache writes, not
@@ -185,7 +177,7 @@ impl Host for FleetHost<'_> {
             v.running = t.exit_code().is_none();
             v.last_output_at = t.last_output_ms() as i64;
             v.last_input_at = t.last_input_ms() as i64;
-            (v.asking, v.at_prompt) = screen_facts(&s.spec.id, t.last_output_ms(), || (t.screen_text(), s.spec.cli.clone()));
+            (v.asking, v.at_prompt, v.survey) = screen_facts(&s.spec.id, t.last_output_ms(), || (t.screen_text(), s.spec.cli.clone()));
             if let Some(code) = t.exit_code().filter(|c| *c != 0) {
                 v.error = Some(format!("its CLI ended with code {code}"));
             }
@@ -195,6 +187,17 @@ impl Host for FleetHost<'_> {
 
     fn seat_names(&self) -> Vec<String> {
         self.fleet.seats.iter().map(|s| s.spec.name.clone()).collect()
+    }
+
+    fn seat_activity(&self, person: &str) -> Option<super::activity::MessageActivity> {
+        if let Some(cached) = self.activities.get(person) {
+            return Some(cached.clone());
+        }
+        let s = self.seat_of(person)?;
+        let t = s.terminal.as_ref()?.read(self.cx);
+        let since = self.turn_started.get(person).copied().filter(|&ms| ms > 0).unwrap_or_else(|| t.last_input_ms());
+        let elapsed = if since > 0 { now_ms().saturating_sub(since) / 1000 } else { 0 };
+        super::activity::parse_live_activity(&t.screen_text(), &s.spec.cli, elapsed).to_persisted()
     }
 
 
@@ -257,6 +260,15 @@ impl Host for FleetHost<'_> {
     fn interrupt(&mut self, person: &str) {
         if let Some(t) = self.seat_of(person).and_then(|s| s.terminal.clone()) {
             t.read(self.cx).write_raw(vec![0x1b]);
+        }
+    }
+
+    fn dismiss_survey(&mut self, person: &str) {
+        if let Some(t) = self.seat_of(person).and_then(|s| s.terminal.clone()) {
+            let screen = t.read(self.cx).screen_text();
+            if let Some(key) = survey_skip_key(&screen) {
+                t.read(self.cx).write_raw(key.to_vec());
+            }
         }
     }
 

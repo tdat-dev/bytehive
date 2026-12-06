@@ -97,6 +97,10 @@ struct RoleFile<'a> {
     department: &'a str,
     rank: &'a Rank,
     cli: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    model: &'a Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    effort: &'a Option<String>,
     deny_tools: &'a [String],
     look: &'a Look,
     skills: &'a [String],
@@ -115,6 +119,8 @@ fn role_json(r: &RoleDef) -> io::Result<String> {
         department: &r.department,
         rank: &r.rank,
         cli: &r.cli,
+        model: &r.model,
+        effort: &r.effort,
         deny_tools: &r.deny_tools,
         look: &r.look,
         skills: &r.skills,

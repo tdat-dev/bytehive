@@ -15,6 +15,8 @@ pub(super) fn role() -> RoleDef {
         department: "M".into(),
         rank: Rank::Staff,
         cli: "claude".into(),
+        model: None,
+        effort: None,
         deny_tools: vec![],
         look: look(),
         prompt: "p".into(),
@@ -35,6 +37,8 @@ pub(super) fn person(id: &str, name: &str, role: &str, rank: Rank, floor: &str, 
         floor: Some(floor.into()),
         boss: Some(boss.into()),
         cli: "claude".into(),
+        model: None,
+        effort: None,
         look: look(),
         session: None,
         worktree: None,
@@ -81,7 +85,14 @@ pub(super) fn plan() -> JobPlan {
 }
 
 pub(super) fn analyst() -> NewRole {
-    NewRole { id: "analyst".into(), title: "Analyst".into(), department: "Data".into(), prompt: "Reads numbers and says what they mean.".into() }
+    NewRole {
+        id: "analyst".into(),
+        title: "Analyst".into(),
+        department: "Data".into(),
+        prompt: crate::company::role_factory::tests::strong_prompt(),
+        handoff_template: Some("## Summary\n- Findings\n## Verification\n- Checks run".into()),
+        ..Default::default()
+    }
 }
 
 pub(super) fn drafting() -> JobPlan {

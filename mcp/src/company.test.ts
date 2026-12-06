@@ -2,7 +2,8 @@ import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { claimsCards, companyRoot, floorDir, planAsFounder, queueRequest, readCompany, readRoles, readRoomDelta, sendAsMember, statusFor } from "./company.js";
+import { claimsCards, companyRoot, floorDir, formatRoomPostReply, hireStaffAsFounder, listRolesSummary, planAsFounder, queueRequest, readCompany, readRoles, readRoomDelta, sendAsMember, statusFor } from "./company.js";
+import { listKanbanTasks, validateTaskCreate, validateTaskTransition } from "./kanban.js";
 
 describe("companyRoot", () => {
   afterEach(() => { delete process.env.BYTEHIVE_COMPANY_ROOT; });
@@ -214,8 +215,26 @@ describe("company MCP", () => {
   });
 });
 
+const DEEP_ROLE_PROMPT = [
+  "## Mission & Domain Mastery",
+  "You are a Senior Data Analyst owning pipeline diagnostics, SQL auditing, and metric integrity for the company.",
+  "## Step-by-Step SOP & Frameworks",
+  "1. Inspect raw schemas and billing ledgers before computing conversion rates.",
+  "2. Apply cohort analysis frameworks with explicit date windows and denominators.",
+  "## Hard Guardrails & Anti-Patterns",
+  "- Never fabricate numbers or mix unverified estimates with audited metrics.",
+  "## Quality Bar & Verification Rubric",
+  "- Verify every query result against source records and document caveats before handoff.",
+].join("\n");
+
 describe("a new role in a plan", () => {
-  const draft = { id: "data-analyst", title: "Analyst", department: "Data", prompt: "Reads numbers." };
+  const draft = {
+    id: "data-analyst",
+    title: "Analyst",
+    department: "Data",
+    prompt: DEEP_ROLE_PROMPT,
+    handoffTemplate: "## Summary\n- Findings\n## Verification\n- Queries checked",
+  };
   const plan = { summary: "s", cards: [], hires: [{ role: "data-analyst", floor: "a" }], newRoles: [draft] };
   it("travels with the plan and saves nothing", () => {
     planAsFounder(root, "founder", "J-0001", plan, 5);
@@ -226,5 +245,225 @@ describe("a new role in a plan", () => {
     expect(() => planAsFounder(root, "founder", "J-0001", { ...plan, newRoles: [{ ...draft, id: "../founder" }] }, 5)).toThrow(/id/);
     expect(() => planAsFounder(root, "founder", "J-0001", { ...plan, newRoles: [{ ...draft, id: "developer" }] }, 5)).toThrow(/exists/);
     expect(fs.existsSync(path.join(root, "requests.jsonl"))).toBe(false);
+  });
+});
+
+describe("room_post silent multi-pin resolve & custom ch-* channels", () => {
+  it("queues resolvePins with empty text for silent cleanup", () => {
+    queueRequest(root, { type: "room-post", ts: 10, from: "founder", room: "proj-app", text: "", notify: [], resolvePins: ["A1", "Q1"] });
+    expect(lines()[0]).toMatchObject({ type: "room-post", room: "proj-app", text: "", resolvePins: ["A1", "Q1"] });
+  });
+  it("reads custom ch-* channel rooms via readRoomDelta and preserves notify semantics", () => {
+    const roomsDir = path.join(root, "rooms");
+    fs.mkdirSync(roomsDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(roomsDir, "ch-design.json"),
+      JSON.stringify({
+        id: "ch-design",
+        title: "#design",
+        nextSeq: 2,
+        messages: [{ seq: 1, ts: 100, fromId: "owner", fromName: "You", role: "owner", kind: "owner", text: "Check palette" }],
+        keyPoints: [],
+        cursors: {},
+      }),
+    );
+    const delta = readRoomDelta(root, "d1", "ch-design", "delta") as { room: string; messages: Array<{ text: string }> };
+    expect(delta.room).toBe("ch-design");
+    expect(delta.messages[0].text).toBe("Check palette");
+    queueRequest(root, { type: "room-post", ts: 11, from: "d1", room: "ch-design", text: "FYI @CEO", notify: [] });
+    expect(lines()[0]).toMatchObject({ type: "room-post", room: "ch-design", notify: [] });
+  });
+  it("reports accurate room_post reply text for omitted, empty, and explicit notify", () => {
+    expect(formatRoomPostReply("team-hq", undefined)).toBe("posted to #team-hq; waking any @mentioned teammates");
+    expect(formatRoomPostReply("team-hq", [])).toBe("posted silently to #team-hq (0 extra wake tokens)");
+    expect(formatRoomPostReply("ch-design", ["Nam", "An"])).toBe("posted to #ch-design; waking Nam, An with unread delta");
+  });
+});
+
+describe("per-agent Kanban MCP validation & permissions", () => {
+  it("enforces anti-micro-task discipline, WIP cap, board permissions, and blocks self-approval", () => {
+    const c = readCompany(root)!;
+    // Rejects short micro-task, missing deliverable, missing scope, and staff assigning to others
+    expect(() => validateTaskCreate(c, root, "d1", { title: "fix", deliverable: "a.ts", scope: "ui" })).toThrow(/at least 8/);
+    expect(() => validateTaskCreate(c, root, "d1", { title: "Implement OAuth flow", deliverable: "", scope: "auth" })).toThrow(/deliverable/);
+    expect(() => validateTaskCreate(c, root, "d1", { title: "Implement OAuth flow", deliverable: "auth.ts", scope: " " })).toThrow(/scope/);
+    expect(() => validateTaskCreate(c, root, "d1", { title: "Implement OAuth flow", deliverable: "auth.ts", scope: "auth", assignee: "Hai" })).toThrow(/Only CEO or Lead/);
+
+    const ok = validateTaskCreate(c, root, "d1", { title: "Implement OAuth flow", deliverable: "src/auth.ts", scope: "auth" });
+    expect(ok.assigneeId).toBe("d1");
+
+    // Seed kanban.json with an In Review task owned by d1
+    const now = Date.now();
+    fs.writeFileSync(
+      path.join(root, "kanban.json"),
+      JSON.stringify({
+        nextId: 2,
+        tasks: [
+          {
+            id: "T-0001",
+            assigneeId: "d1",
+            floor: "a",
+            title: "Implement OAuth flow",
+            deliverable: "src/auth.ts",
+            scope: "auth",
+            status: "in-review",
+            reviewerId: "l1",
+            createdBy: "d1",
+            createdAt: now,
+            updatedAt: now,
+            ttlHours: 24,
+          },
+        ],
+      }),
+    );
+
+    // Duplicate title rejected
+    expect(() => validateTaskCreate(c, root, "d1", { title: "implement oauth flow", deliverable: "src/auth.ts", scope: "auth" })).toThrow(/already exists/);
+
+    // Staff cannot inspect another person's board; Lead/CEO can
+    expect(() => listKanbanTasks(c, root, "d1", "Hai", now)).toThrow(/Only CEO, Lead, or QA/);
+    const leadView = listKanbanTasks(c, root, "l1", "Linh", now) as { openCount: number; tasks: Array<{ id: string }> };
+    expect(leadView.openCount).toBe(1);
+    expect(leadView.tasks[0].id).toBe("T-0001");
+
+    // Self-approval & self-reject blocked for specialist (including QA on own task), allowed for Lead reviewer
+    expect(() => validateTaskCreate(c, root, "d1", { title: "Independent check", deliverable: "x.ts", scope: "core", reviewer: "Linh" })).toThrow(/independent/i);
+    expect(() => validateTaskTransition(c, root, "d1", { taskId: "T-0001", action: "approve" }, now)).toThrow(/self-review/i);
+    expect(() => validateTaskTransition(c, root, "d1", { taskId: "T-0001", action: "reject", note: "nope" }, now)).toThrow(/self-review/i);
+    const approved = validateTaskTransition(c, root, "l1", { taskId: "T-0001", action: "approve" }, now);
+    expect(approved.summary).toContain("Done");
+
+    // Non-owner staff cannot start or submit_review another specialist's task
+    const cWithQa = {
+      ...c,
+      people: [...c.people, { id: "q1", name: "An", role: "qa", rank: "staff" as const, floor: "a", boss: "founder", cli: "claude", look }],
+    };
+    fs.writeFileSync(
+      path.join(root, "kanban.json"),
+      JSON.stringify({
+        nextId: 3,
+        tasks: [
+          { id: "T-0002", assigneeId: "d1", floor: "a", title: "Build cache layer", deliverable: "cache.ts", scope: "core", status: "ready", createdBy: "d1", createdAt: now, updatedAt: now, ttlHours: 24 },
+          { id: "T-0003", assigneeId: "q1", floor: "a", title: "Audit QA smoke script", deliverable: "qa.ts", scope: "qa", status: "in-review", createdBy: "q1", createdAt: now, updatedAt: now, ttlHours: 24 },
+        ],
+      }),
+    );
+    expect(() => validateTaskTransition(cWithQa, root, "q1", { taskId: "T-0002", action: "start" }, now)).toThrow(/Only the assigned specialist/);
+    expect(() => validateTaskTransition(cWithQa, root, "q1", { taskId: "T-0003", action: "reject", note: "self" }, now)).toThrow(/self-review/i);
+  });
+});
+
+describe("per-CLI model & effort metadata", () => {
+  it("exposes optional model & effort in statusFor, readRoles, and hire-staff requests", () => {
+    const c = readCompany(root)!;
+    c.people[0].cli = "agy";
+    c.people[0].model = "gemini-4-neon-high";
+    c.people[0].effort = "high";
+    fs.writeFileSync(path.join(root, "company.json"), JSON.stringify(c));
+
+    const st = statusFor(root, "founder") as { people: Array<{ id: string; model?: string; effort?: string }> };
+    const founder = st.people.find((p) => p.id === "founder")!;
+    expect(founder.model).toBe("gemini-4-neon-high");
+    expect(founder.effort).toBe("high");
+    const dev = st.people.find((p) => p.id === "d1")!;
+    expect(dev.model).toBeUndefined();
+    expect(dev.effort).toBeUndefined();
+
+    const roleDir = path.join(root, "roles", "designer");
+    fs.mkdirSync(roleDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(roleDir, "role.json"),
+      JSON.stringify({ id: "designer", title: "Designer", department: "Product", rank: "staff", cli: "codex", model: "gpt-5.4", effort: "xhigh", denyTools: [], look, skills: [] }),
+    );
+    fs.writeFileSync(path.join(roleDir, "prompt.md"), "Design cleanly.");
+    const designer = readRoles(root).find((r) => r.id === "designer")!;
+    expect(designer.model).toBe("gpt-5.4");
+    expect(designer.effort).toBe("xhigh");
+
+    queueRequest(root, {
+      type: "hire-staff",
+      ts: 123,
+      from: "founder",
+      role: "designer",
+      cli: "codex",
+      model: "gpt-5.4",
+      effort: "xhigh",
+    });
+    const reqs = fs.readFileSync(path.join(root, "requests.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+    const hire = reqs.find((r: { type: string }) => r.type === "hire-staff");
+    expect(hire.model).toBe("gpt-5.4");
+    expect(hire.effort).toBe("xhigh");
+  });
+});
+
+describe("CEO Role-Pack Factory (quality gate, team_hire, and role_list)", () => {
+  it("rejects shallow stubs and traversal skill slugs, accepts deep packs, supports updateExisting, and enriches role_list", () => {
+    // Rejects shallow stub prompt and missing handoffTemplate
+    expect(() =>
+      hireStaffAsFounder(root, "founder", { role: "thin-role", title: "Thin", department: "Ops", prompt: "Do good work." }),
+    ).toThrow(/too short|missing required harness pillars/);
+
+    // Rejects path-traversal skill slug
+    expect(() =>
+      hireStaffAsFounder(root, "founder", {
+        role: "sec-ops",
+        title: "SecOps",
+        department: "Security",
+        prompt: DEEP_ROLE_PROMPT,
+        handoffTemplate: "## Summary\n- Findings\n## Verification\n- Evidence",
+        skills: [{ name: "../escape", content: "# Bad\nShould be blocked immediately by validator." }],
+      }),
+    ).toThrow(/skill slug/i);
+
+    // Accepts deep 4-pillar pack with valid skill
+    const okMsg = hireStaffAsFounder(root, "founder", {
+      role: "revops-analyst",
+      title: "RevOps Analyst",
+      department: "Growth",
+      prompt: DEEP_ROLE_PROMPT,
+      handoffTemplate: "## Summary\n- Pipeline findings\n## Verification\n- Queries reconciled",
+      skills: [{ name: "funnel-audit", content: "# Funnel Audit\nVerify every conversion stage against source ledgers." }],
+      writablePaths: ["docs/revops/**"],
+      mcpServers: ["bytehive"],
+      cli: "agy",
+      model: "gemini-4-neon-high",
+      effort: "high",
+    });
+    expect(okMsg).toContain("revops-analyst");
+
+    // Enriched role_list includes quality readiness, skills, writablePaths, handoffTemplate
+    const roleDir = path.join(root, "roles", "revops-analyst");
+    fs.mkdirSync(roleDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(roleDir, "role.json"),
+      JSON.stringify({
+        id: "revops-analyst",
+        title: "RevOps Analyst",
+        department: "Growth",
+        rank: "staff",
+        cli: "agy",
+        model: "gemini-4-neon-high",
+        effort: "high",
+        denyTools: [],
+        look,
+        skills: ["funnel-audit"],
+        writablePaths: ["docs/revops/**"],
+        handoffTemplate: "## Summary\n- Pipeline findings\n## Verification\n- Queries reconciled",
+      }),
+    );
+    fs.writeFileSync(path.join(roleDir, "prompt.md"), DEEP_ROLE_PROMPT);
+    const listed = listRolesSummary(root) as Array<{ id: string; skills: string[]; quality: { strong: boolean; score: number } }>;
+    const revops = listed.find((r) => r.id === "revops-analyst")!;
+    expect(revops.skills).toEqual(["funnel-audit"]);
+    expect(revops.quality.strong).toBe(true);
+    expect(revops.quality.score).toBe(4);
+
+    // updateExisting on existing role queues upgrade message cleanly
+    const upMsg = hireStaffAsFounder(root, "founder", {
+      role: "revops-analyst",
+      updateExisting: true,
+      skills: [{ name: "cohort-audit", content: "# Cohort Audit\nTrack D1/D7/D30 retention by signup week." }],
+    });
+    expect(upMsg).toContain("upgrade");
   });
 });

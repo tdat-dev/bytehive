@@ -67,9 +67,11 @@ impl Inbox {
         let Some(root) = self.co_root_for(dir) else { return };
         let (projects, active) = Self::co_projects_for(dir);
         let empty_fresh = HashMap::new();
+        let empty_act = HashMap::new();
+        let empty_started = HashMap::new();
         let Inbox { company, fleet, .. } = self;
         let fresh = company.fresh.get(&key).unwrap_or(&empty_fresh);
-        let mut host = FleetHost { company_root: root.clone(), fleet, cx, projects, active, fresh, out: Outbound::default() };
+        let mut host = FleetHost { company_root: root.clone(), fleet, cx, projects, active, fresh, activities: &empty_act, turn_started: &empty_started, out: Outbound::default() };
         let engine = Engine::start(&root, &mut host);
         let out = std::mem::take(&mut host.out);
         company.boot = true;
@@ -86,10 +88,12 @@ impl Inbox {
         let root = self.co_root_for(&dir)?;
         let (projects, active) = Self::co_projects_for(&dir);
         let empty_fresh = HashMap::new();
+        let activities = self.company.activity_tracker.borrow().snapshot_persisted_map(now_ms());
+        let turn_started = self.company.activity_tracker.borrow().snapshot_started_map();
         let Inbox { company, fleet, .. } = self;
         let engine = company.engines.get_mut(&key)?;
         let fresh = company.fresh.get(&key).unwrap_or(&empty_fresh);
-        let mut host = FleetHost { company_root: root, fleet, cx, projects, active, fresh, out: Outbound::default() };
+        let mut host = FleetHost { company_root: root, fleet, cx, projects, active, fresh, activities: &activities, turn_started: &turn_started, out: Outbound::default() };
         let r = f(engine, &mut host);
         let out = std::mem::take(&mut host.out);
         self.co_carry_out(out, cx);
@@ -99,7 +103,11 @@ impl Inbox {
     /// Messages go to the typer, which waits for a quiet prompt. A new hire's
     /// worktree and folder trust are made by the engine's own threads (drive.rs).
     fn co_carry_out(&mut self, out: Outbound, cx: &mut Context<Self>) {
+        let now = now_ms();
         for (id, text) in out.typed {
+            if let Some(pid) = self.fleet.seats.iter().find(|s| s.spec.id == id).and_then(|s| s.spec.person.clone()) {
+                self.company.activity_tracker.borrow_mut().mark_started(&pid, now);
+            }
             self.queue_message(id, text, cx);
         }
     }
@@ -163,6 +171,20 @@ impl Inbox {
             .keys()
             .filter_map(|k| self.company.engine_dirs.get(k).map(|d| (k.clone(), d.clone())))
             .collect();
+        // Observe every working team seat BEFORE engine.tick so apply_room_post captures rich steps + duration.
+        let mut idle_people: Vec<String> = Vec::new();
+        for seat in &self.fleet.seats {
+            let Some(pid) = &seat.spec.person else { continue };
+            if seat.state(cx) == crate::inbox::State::Working {
+                let screen = seat.terminal.as_ref().map(|t| t.read(cx).screen_text()).unwrap_or_default();
+                self.company.activity_tracker.borrow_mut().observe_working(pid, &screen, &seat.spec.cli, now);
+            } else {
+                idle_people.push(pid.clone());
+            }
+        }
+        let activities = self.company.activity_tracker.borrow().snapshot_persisted_map(now);
+        let turn_started = self.company.activity_tracker.borrow().snapshot_started_map();
+
         let Some(base) = store::root() else { return };
         let mut all_out = Vec::new();
         for (key, dir) in keys {
@@ -172,9 +194,12 @@ impl Inbox {
             let Inbox { company, fleet, .. } = self;
             let Some(engine) = company.engines.get_mut(&key) else { continue };
             let fresh = company.fresh.get(&key).unwrap_or(&empty_fresh);
-            let mut host = FleetHost { company_root: root, fleet, cx, projects, active, fresh, out: Outbound::default() };
+            let mut host = FleetHost { company_root: root, fleet, cx, projects, active, fresh, activities: &activities, turn_started: &turn_started, out: Outbound::default() };
             engine.tick(&mut host);
             all_out.extend(host.out.typed);
+        }
+        for pid in idle_people {
+            self.company.activity_tracker.borrow_mut().clear_idle(&pid);
         }
         if !all_out.is_empty() {
             self.co_carry_out(Outbound { typed: all_out, isolate: Vec::new() }, cx);
@@ -192,7 +217,7 @@ impl Inbox {
         use super::workspace::{ai_label, clean_agent_output};
 
         let Some(base) = store::root() else { return };
-        let mut captures: Vec<(String, String, String, String, String)> = Vec::new();
+        let mut captures: Vec<(String, String, String, String, String, Option<crate::company::activity::MessageActivity>)> = Vec::new();
         let mut finished_keys: Vec<String> = Vec::new();
         let mut started_keys: Vec<String> = Vec::new();
 
@@ -213,7 +238,8 @@ impl Inbox {
             } else if self.company.was_working.contains(&track) {
                 finished_keys.push(track.clone());
                 let Some(term) = &seat.terminal else { continue };
-                let lines = clean_agent_output(&term.read(cx).screen_text(), 14);
+                let screen = term.read(cx).screen_text();
+                let lines = clean_agent_output(&screen, 14);
                 if lines.is_empty() {
                     continue;
                 }
@@ -221,8 +247,15 @@ impl Inbox {
                 if self.company.last_captured.get(&track).is_some_and(|prev| prev == &reply) {
                     continue;
                 }
+                let solo_key = format!("solo:{}", seat.spec.id);
+                let act = self
+                    .company
+                    .activity_tracker
+                    .borrow_mut()
+                    .finish(&solo_key)
+                    .or_else(|| crate::company::activity::parse_live_activity(&screen, &seat.spec.cli, 0).to_persisted());
                 let name = ai_label(&seat.spec.cli);
-                captures.push((pkey.clone(), dir.clone(), format!("{}|{}", seat.spec.id, name), reply, track));
+                captures.push((pkey.clone(), dir.clone(), format!("{}|{}", seat.spec.id, name), reply, track, act));
             }
         }
 
@@ -234,16 +267,18 @@ impl Inbox {
         }
 
         let mut changed = false;
-        for (pkey, dir, target, reply, track) in captures {
+        for (pkey, dir, target, reply, track, act) in captures {
             let root = store::project_root(&base, &dir);
             let (projects, active) = Self::co_projects_for(&dir);
             let empty_fresh = HashMap::new();
+            let empty_act = HashMap::new();
+            let empty_started = HashMap::new();
             let Inbox { company, fleet, .. } = self;
             let Some(engine) = company.engines.get_mut(&pkey) else { continue };
             let fresh = company.fresh.get(&pkey).unwrap_or(&empty_fresh);
-            let mut host = FleetHost { company_root: root, fleet, cx, projects, active, fresh, out: Outbound::default() };
+            let mut host = FleetHost { company_root: root, fleet, cx, projects, active, fresh, activities: &empty_act, turn_started: &empty_started, out: Outbound::default() };
             let (seat_id, name) = target.split_once('|').unwrap_or((&target, "Agent"));
-            if engine.append_solo_message(&mut host, seat_id, "agent", name, &reply) {
+            if engine.append_solo_message_with_activity(&mut host, seat_id, "agent", name, &reply, act) {
                 company.last_captured.insert(track, reply);
                 changed = true;
             }

@@ -10,6 +10,8 @@ fn role(id: &str, rank: Rank) -> RoleDef {
         department: "x".into(),
         rank,
         cli: "claude".into(),
+        model: None,
+        effort: None,
         deny_tools: vec![],
         look: Look { shirt: "#fff".into(), hair: "#000".into(), prop: "none".into(), edited: None, ..Default::default() },
         prompt: "p".into(),
@@ -34,6 +36,8 @@ fn person(id: &str, rank: Rank, floor: Option<&str>, boss: Option<&str>) -> Pers
         floor: floor.map(Into::into),
         boss: boss.map(Into::into),
         cli: "claude".into(),
+        model: None,
+        effort: None,
         look: role("x", Rank::Staff).look,
         session: None,
         worktree: None,
@@ -70,7 +74,14 @@ fn card(floor: &str, title: &str) -> PlanCard {
 }
 
 fn draft(id: &str) -> NewRole {
-    NewRole { id: id.into(), title: "Analyst".into(), department: "Data".into(), prompt: "Reads numbers and says what they mean.".into() }
+    NewRole {
+        id: id.into(),
+        title: "Analyst".into(),
+        department: "Data".into(),
+        prompt: crate::company::role_factory::tests::strong_prompt(),
+        handoff_template: Some("## Summary\n- Findings\n## Verification\n- Queries verified".into()),
+        ..Default::default()
+    }
 }
 
 const F: Option<&str> = Some(FOUNDER_ID);

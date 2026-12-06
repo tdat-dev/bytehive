@@ -2,7 +2,7 @@
 //! delta-cursor delivery, and project floor management.
 
 use super::super::chat::{
-    ChatRoom, HQ_ROOM, KeyPointKind, MAX_AUTO_TURNS, dm_room_id, mission_room_id, parse_mentions, persist_room_everywhere, project_room_id,
+    ChatRoom, HQ_ROOM, KeyPointKind, MAX_AUTO_TURNS, dm_room_id, mission_room_id, parse_mentions, persist_room_everywhere,
     resolve_wake_targets,
 };
 use super::super::host::Host;
@@ -42,7 +42,11 @@ impl Engine {
     /// Ensures `room_id` exists in `self.rooms` and returns a mutable reference to it.
     pub(crate) fn ensure_room_mut(&mut self, company: &Company, room_id: &str, active_floor: Option<&str>) -> &mut ChatRoom {
         if !self.rooms.contains_key(room_id) {
-            let (title, floor) = room_meta(company, room_id, active_floor);
+            let (title, floor) = if let Some(ch) = self.channels.get(room_id) {
+                (format!("#{}", ch.name), ch.floor.clone().or_else(|| active_floor.map(str::to_string)))
+            } else {
+                room_meta(company, room_id, active_floor)
+            };
             self.rooms.insert(room_id.to_string(), ChatRoom::new(room_id, title, floor));
         }
         self.rooms.get_mut(room_id).expect("room just inserted")
@@ -97,14 +101,21 @@ impl Engine {
             .map(str::to_string)
             .or_else(|| active_floor.map(str::to_string));
 
+        let channel_members: Option<Vec<String>> = self.channels.members_of(room_key).map(|m| m.to_vec());
         let targets: Vec<String> = if let Some(pid) = room_key.strip_prefix("dm-") {
             vec![pid.to_string()]
         } else {
-            let explicit = resolve_wake_targets(&company, "owner", effective_floor.as_deref(), &[], clean);
-            if explicit.is_empty() {
-                vec![FOUNDER_ID.to_string()]
-            } else {
+            let explicit = resolve_wake_targets(&company, "owner", effective_floor.as_deref(), None, channel_members.as_deref(), clean);
+            if !explicit.is_empty() {
                 explicit
+            } else if let Some(members) = &channel_members {
+                if members.iter().any(|m| m == FOUNDER_ID) {
+                    vec![FOUNDER_ID.to_string()]
+                } else {
+                    members.clone()
+                }
+            } else {
+                vec![FOUNDER_ID.to_string()]
             }
         };
 
@@ -165,15 +176,87 @@ impl Engine {
         Ok(())
     }
 
+    /// Resolves every active KeyPoint in `room_id` ("Unpin all").
+    pub fn resolve_all_room_pins(&mut self, _host: &mut dyn Host, room_id: &str) -> Result<usize, String> {
+        self.running()?;
+        let Some(company) = self.state.as_ref().map(|s| s.company.clone()) else {
+            return Err("Company not loaded.".into());
+        };
+        let Some(room) = self.rooms.get_mut(room_id) else {
+            return Err(format!("Room {room_id} not found."));
+        };
+        let cleared = room.resolve_all_key_points("You");
+        if cleared > 0 {
+            let snapshot = room.clone();
+            persist_room_everywhere(&self.root, &company, &snapshot, None);
+            self.changed();
+        }
+        Ok(cleared)
+    }
+
+    /// Deletes an Owner message from `room_id` and persists the updated room JSON.
+    pub fn delete_owner_message(&mut self, _host: &mut dyn Host, room_id: &str, seq: u64) -> Result<bool, String> {
+        self.running()?;
+        let Some(company) = self.state.as_ref().map(|s| s.company.clone()) else {
+            return Err("Company not loaded.".into());
+        };
+        let Some(room) = self.rooms.get_mut(room_id) else {
+            return Err(format!("Room {room_id} not found."));
+        };
+        if !room.delete_owner_message(seq) {
+            return Ok(false);
+        }
+        let snapshot = room.clone();
+        persist_room_everywhere(&self.root, &company, &snapshot, None);
+        self.changed();
+        Ok(true)
+    }
+
     /// Handles `CompanyRequest::RoomPost` coming from an agent's `room_post` MCP tool.
     /// Zero-broadcast: wakes ONLY explicitly notified / `@mentioned` teammates, capped by `MAX_AUTO_TURNS`.
+    /// When `text` is empty and `resolve_pin`/`resolve_pins` are provided, clears pins silently without creating a bubble.
     pub(crate) fn apply_room_post(&mut self, host: &mut dyn Host, req: &CompanyRequest) {
-        let CompanyRequest::RoomPost { ts, from, room, text, notify, pin_kind, pin_text, resolve_pin, artifact } = req else {
+        let CompanyRequest::RoomPost { ts, from, room, text, notify, pin_kind, pin_text, resolve_pin, resolve_pins, artifact } = req else {
             return;
         };
         let Some(company) = self.state.as_ref().map(|s| s.company.clone()) else { return };
         let Some(sender) = person_by_id(&company, from).cloned() else { return };
         let room_key = if room.trim().is_empty() { HQ_ROOM } else { room.trim() };
+        let effective_floor = room_key
+            .strip_prefix("proj-")
+            .map(str::to_string)
+            .or_else(|| sender.floor.clone());
+
+        let mut to_resolve: Vec<&str> = Vec::new();
+        if let Some(rp) = resolve_pin.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            to_resolve.push(rp);
+        }
+        for rp in resolve_pins {
+            let clean = rp.trim();
+            if !clean.is_empty() && !to_resolve.contains(&clean) {
+                to_resolve.push(clean);
+            }
+        }
+
+        // Silent pin-clearing: empty text with resolvePin(s) resolves ledger entries without posting a noisy bubble.
+        if text.trim().is_empty() {
+            if !to_resolve.is_empty() {
+                let r = self.ensure_room_mut(&company, room_key, effective_floor.as_deref());
+                let mut any = false;
+                for rp in &to_resolve {
+                    if r.resolve_key_point(rp, &sender.name) {
+                        any = true;
+                    }
+                }
+                if any {
+                    let snapshot = r.clone();
+                    persist_room_everywhere(&self.root, &company, &snapshot, None);
+                    self.changed();
+                }
+            }
+            return;
+        }
+
         let parsed_pin = pin_kind.as_deref().and_then(KeyPointKind::parse).map(|k| {
             let body = pin_text.as_deref().map(str::trim).filter(|s| !s.is_empty()).unwrap_or(text.trim());
             (k, body.to_string())
@@ -187,18 +270,21 @@ impl Engine {
             "specialist"
         };
 
-        let effective_floor = room_key
-            .strip_prefix("proj-")
-            .map(str::to_string)
-            .or_else(|| sender.floor.clone());
         let proj_tag = project_tag_for(&company, effective_floor.as_deref());
-        let targets = resolve_wake_targets(&company, &sender.id, effective_floor.as_deref(), notify, text);
+        // Strictly scope wakes: private 1-1 DMs (`dm-<pid>`) may only ever wake `<pid>`,
+        // and custom group channels (`ch-*`) may only ever wake their explicit `members`.
+        let allowed_members: Option<Vec<String>> = if let Some(dm_pid) = room_key.strip_prefix("dm-") {
+            Some(vec![dm_pid.to_string()])
+        } else {
+            self.channels.members_of(room_key).map(|m| m.to_vec())
+        };
+        let targets = resolve_wake_targets(&company, &sender.id, effective_floor.as_deref(), notify.as_deref(), allowed_members.as_deref(), text);
         let now = host.now_ms();
 
         let mut effects: Vec<Effect> = Vec::new();
         {
             let r = self.ensure_room_mut(&company, room_key, effective_floor.as_deref());
-            if let Some(rp) = resolve_pin.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            for rp in &to_resolve {
                 r.resolve_key_point(rp, &sender.name);
             }
             if sender.rank == Rank::Founder {
@@ -217,6 +303,11 @@ impl Engine {
                 artifact.clone(),
                 parsed_pin,
             );
+            if let Some(act) = host.seat_activity(&sender.id)
+                && let Some(last) = r.messages.last_mut()
+            {
+                last.activity = Some(act);
+            }
 
             if !targets.is_empty() {
                 if sender.rank != Rank::Founder && r.auto_turns >= MAX_AUTO_TURNS {
@@ -288,181 +379,80 @@ impl Engine {
         self.changed();
     }
 
-    /// Handles `CompanyRequest::HireStaff` from the CEO's `team_hire` MCP tool.
-    /// Creates and saves any new custom Role Pack under `<root>/roles/<id>/`, adds the
-    /// specialist permanently to `<root>/company.json`, refreshes their prompt files,
-    /// and posts a concise confirmation banner into the active room.
-    pub(crate) fn apply_hire_staff(&mut self, host: &mut dyn Host, req: &CompanyRequest) {
-        let CompanyRequest::HireStaff { ts, from, role, name, title, department, prompt, cli, floor, room } = req else {
-            return;
+    /// Re-wakes the target agent(s) for an existing owner message without duplicating the bubble.
+    pub fn retry_owner_message(
+        &mut self,
+        host: &mut dyn Host,
+        room_id: &str,
+        seq: u64,
+        active_floor: Option<&str>,
+    ) -> Result<(), String> {
+        self.running()?;
+        let Some(company) = self.state.as_ref().map(|s| s.company.clone()) else {
+            return Err("Company not loaded.".into());
         };
-        let is_founder = self
-            .state
-            .as_ref()
-            .and_then(|s| person_by_id(&s.company, from))
-            .is_some_and(|p| p.rank == Rank::Founder);
-        if !is_founder {
-            return;
-        }
-        let clean_role: String = role
-            .trim()
-            .to_ascii_lowercase()
-            .chars()
-            .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '-' })
-            .collect::<String>()
-            .trim_matches('-')
-            .to_string();
-        if clean_role.is_empty() || clean_role == FOUNDER_ID {
-            return;
-        }
+        let room_key = if room_id.trim().is_empty() { HQ_ROOM } else { room_id.trim() };
+        let effective_floor = room_key
+            .strip_prefix("proj-")
+            .map(str::to_string)
+            .or_else(|| active_floor.map(str::to_string));
+        let proj_tag = project_tag_for(&company, effective_floor.as_deref());
 
-        self.sync_floors(host);
-        let seats = host.seat_names();
-        let palette = ["#60a5fa", "#34d399", "#a78bfa", "#fb7185", "#38bdf8", "#f472b6", "#facc15"];
-
-        let outcome: Option<(super::super::types::Person, String, String)> = {
-            let Some(s) = &mut self.state else { return };
-            let ceo_cli = s
-                .company
-                .people
-                .iter()
-                .find(|p| p.rank == Rank::Founder)
-                .map(|p| p.cli.clone())
-                .unwrap_or_else(|| "claude".into());
-            let chosen_cli = cli
-                .as_deref()
-                .and_then(|c| crate::presets::preset(c).map(|p| p.id.to_string()))
-                .unwrap_or(ceo_cli);
-
-            // Create & persist a custom Role Pack if this role id does not exist yet.
-            let role_def = if let Some(existing) = s.roles.iter().find(|r| r.id == clean_role).cloned() {
-                if existing.rank == Rank::Founder {
-                    return;
-                }
-                existing
+        let channel_members: Option<Vec<String>> = self.channels.members_of(room_key).map(|m| m.to_vec());
+        let mut effects: Vec<Effect> = Vec::new();
+        {
+            let Some(room) = self.rooms.get_mut(room_key) else {
+                return Err(format!("Room {room_key} not found."));
+            };
+            let Some(text) = room.messages.iter().find(|m| m.seq == seq).map(|m| m.text.clone()) else {
+                return Err(format!("Message #{seq} not found."));
+            };
+            let targets: Vec<String> = if let Some(pid) = room_key.strip_prefix("dm-") {
+                vec![pid.to_string()]
             } else {
-                let pretty_title = title
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|t| !t.is_empty())
-                    .map(str::to_string)
-                    .unwrap_or_else(|| {
-                        clean_role
-                            .split(['-', '_'])
-                            .filter(|w| !w.is_empty())
-                            .map(|w| {
-                                let mut ch = w.chars();
-                                match ch.next() {
-                                    Some(first) => format!("{}{}", first.to_uppercase(), ch.as_str()),
-                                    None => String::new(),
-                                }
-                            })
-                            .collect::<Vec<_>>()
-                            .join(" ")
-                    });
-                let dept = department
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|d| !d.is_empty())
-                    .unwrap_or("Specialists")
-                    .to_string();
-                let role_prompt = prompt
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|p| !p.is_empty())
-                    .map(str::to_string)
-                    .unwrap_or_else(|| format!("You are a {pretty_title} in the {dept} department. Execute tasks assigned by the owner or CEO carefully, verify your work, and report concisely via room_post."));
-                let shirt = palette[s.roles.len() % palette.len()].to_string();
-                let new_role = super::super::types::RoleDef {
-                    id: clean_role.clone(),
-                    title: pretty_title,
-                    department: dept,
-                    rank: Rank::Staff,
-                    cli: chosen_cli.clone(),
-                    deny_tools: Vec::new(),
-                    look: super::super::types::Look {
-                        shirt,
-                        hair: "#2a2e3a".into(),
-                        prop: "none".into(),
-                        edited: None,
-                        extra: serde_json::Map::new(),
-                    },
-                    prompt: role_prompt,
-                    skills: Vec::new(),
-                    mcp_servers: Vec::new(),
-                    writable_paths: Vec::new(),
-                    handoff_template: None,
-                    memory: None,
-                };
-                if let Err(e) = super::super::roles::save_one(&self.root, &new_role) {
-                    host.log(&format!("role {clean_role} could not be saved: {e}"));
+                let explicit = resolve_wake_targets(&company, "owner", effective_floor.as_deref(), None, channel_members.as_deref(), &text);
+                if !explicit.is_empty() {
+                    explicit
+                } else if let Some(members) = &channel_members {
+                    if members.iter().any(|m| m == FOUNDER_ID) {
+                        vec![FOUNDER_ID.to_string()]
+                    } else {
+                        members.clone()
+                    }
+                } else {
+                    vec![FOUNDER_ID.to_string()]
                 }
-                s.roles.push(new_role.clone());
-                s.roles.sort_by(|a, b| a.id.cmp(&b.id));
-                new_role
             };
-
-            let floor_id = floor
-                .as_deref()
-                .and_then(|tf| s.company.floors.iter().find(|f| f.id == tf).map(|f| f.id.clone()))
-                .or_else(|| s.company.floors.first().map(|f| f.id.clone()));
-            let Some(floor_id) = floor_id else {
-                host.log("team_hire ignored: no project folder connected yet.");
-                return;
-            };
-
-            let taken: Vec<String> = s.company.people.iter().map(|p| p.name.clone()).chain(seats.iter().cloned()).collect();
-            let chosen_name = name
-                .as_deref()
-                .map(str::trim)
-                .filter(|n| !n.is_empty() && !taken.iter().any(|t| t.eq_ignore_ascii_case(n)))
-                .map(str::to_string)
-                .unwrap_or_else(|| super::owner::name_for_new(&role_def.title, &taken));
-
-            let person = super::super::types::Person {
-                id: format!("p{}", crate::board::uid("")),
-                name: chosen_name,
-                role: role_def.id.clone(),
-                rank: role_def.rank.clone(),
-                floor: Some(floor_id.clone()),
-                boss: Some(FOUNDER_ID.into()),
-                cli: chosen_cli.clone(),
-                look: role_def.look.clone(),
-                session: None,
-                worktree: None,
-                branch: None,
-                extra: serde_json::Map::new(),
-            };
-            s.company.people.push(person.clone());
-            if let Err(e) = store::save_company(&self.root, &s.company) {
-                host.log(&format!("company.json could not be saved after team_hire: {e:#}"));
+            room.auto_turns = 0;
+            room.paused_loop = false;
+            for tid in &targets {
+                room.cursors.insert(tid.clone(), seq.saturating_sub(1));
+                if let Some(delta) = room.take_delta_for(tid, proj_tag.as_deref()) {
+                    effects.push(Effect::Deliver { person_id: tid.clone(), text: delta });
+                }
             }
-            Some((person, role_def.title, floor_id))
-        };
-
-        if let Some((person, role_title, floor_id)) = outcome {
-            self.refresh_files(host, std::slice::from_ref(&person), false);
-            let target_room = room.as_deref().map(str::trim).filter(|r| !r.is_empty()).unwrap_or(HQ_ROOM);
-            let ai_name = crate::presets::preset(&person.cli).map(|p| p.label).unwrap_or(&person.cli);
-            self.mirror_to_room(
-                target_room,
-                Some(&floor_id),
-                *ts,
-                "system",
-                "ByteHive",
-                "system",
-                "system",
-                &format!("CEO hired {} ({role_title} · {ai_name}) and saved to this project's team.", person.name),
-                None,
-                None,
-            );
-            self.changed();
         }
+        self.changed();
+        self.run(host, effects);
+        Ok(())
     }
 
     /// Persists a message in a Quick Ask (1-Agent) chat room (`solo-<seat_id>`) so 1-Agent
     /// conversations also reopen after restarting the app.
     pub fn append_solo_message(&mut self, host: &mut dyn Host, seat_id: &str, from_id: &str, from_name: &str, text: &str) -> bool {
+        self.append_solo_message_with_activity(host, seat_id, from_id, from_name, text, None)
+    }
+
+    /// Same as `append_solo_message`, attaching optional persisted `MessageActivity`.
+    pub fn append_solo_message_with_activity(
+        &mut self,
+        host: &mut dyn Host,
+        seat_id: &str,
+        from_id: &str,
+        from_name: &str,
+        text: &str,
+        activity: Option<super::super::activity::MessageActivity>,
+    ) -> bool {
         if self.state.is_none() {
             return false;
         }
@@ -482,6 +472,11 @@ impl Engine {
             return false;
         }
         r.append(ts, from_id, from_name, kind, kind, clean, vec![], None, None);
+        if let Some(act) = activity
+            && let Some(last) = r.messages.last_mut()
+        {
+            last.activity = Some(act);
+        }
         let appended = r.messages.last().cloned();
         let snapshot = r.clone();
         persist_room_everywhere(&self.root, &company, &snapshot, appended.as_ref());
@@ -492,10 +487,6 @@ impl Engine {
     /// Helper for naming standard rooms consistently.
     pub(crate) fn room_for_mission(job_id: &str) -> String {
         mission_room_id(job_id)
-    }
-
-    pub(crate) fn room_for_floor(floor_id: &str) -> String {
-        project_room_id(floor_id)
     }
 
     #[allow(dead_code)]

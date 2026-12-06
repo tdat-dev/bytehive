@@ -220,6 +220,19 @@ impl Engine {
             failed.push(format!("{} could not be saved: {e}.", job.id));
         }
         if !r.saved.is_empty() {
+            if let Some(drafts) = job.plan.as_ref().and_then(|p| p.new_roles.as_ref()) {
+                for saved_role in &r.saved {
+                    if let Some(draft) = drafts.iter().find(|d| d.id.trim() == saved_role.id)
+                        && !draft.skills.is_empty()
+                    {
+                        let _ = super::super::role_factory::RolePackFactory::save_role_pack_with_skills(
+                            &self.root,
+                            saved_role,
+                            &draft.skills,
+                        );
+                    }
+                }
+            }
             let op = Op::SaveRoles { root: self.root.clone(), roles: r.saved.clone() };
             self.begin(host, op, format!("roles-{id}"), "Saving the new roles".into());
         }

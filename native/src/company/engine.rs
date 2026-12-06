@@ -15,20 +15,29 @@ use std::path::{Path, PathBuf};
 
 #[path = "engine_air.rs"]
 pub mod air;
+#[path = "engine_channels.rs"]
+mod channel_ops;
 #[path = "engine_chat.rs"]
 mod chat_ops;
+#[path = "engine_kanban.rs"]
+mod kanban_ops;
 #[path = "engine_ops.rs"]
 mod ops;
 #[path = "engine_owner.rs"]
 mod owner;
 #[path = "engine_people.rs"]
 mod people;
+#[path = "engine_roles.rs"]
+mod role_ops;
 #[path = "engine_watch.rs"]
 mod watching;
 
 pub use people::Pending;
 pub(crate) use owner::change_board_with;
 
+#[cfg(test)]
+#[path = "engine_chat_tests.rs"]
+mod chat_tests;
 #[cfg(test)]
 #[path = "engine_fake.rs"]
 pub(crate) mod fake;
@@ -95,6 +104,10 @@ pub struct CompanyView {
     pub missions: BTreeMap<String, super::mission::MissionState>,
     /// Persistent low-token group & direct chat rooms, keyed by room id.
     pub rooms: BTreeMap<String, super::chat::ChatRoom>,
+    /// User-created dynamic group channels (`ch-<slug>`), persisted in `channels.json`.
+    pub channels: Vec<super::channels::ChannelDef>,
+    /// Per-agent Kanban tasks persisted in `kanban.json`.
+    pub kanban: Vec<super::kanban::AgentTask>,
 }
 
 pub struct Engine {
@@ -133,6 +146,10 @@ pub struct Engine {
     pub(crate) missions: BTreeMap<String, super::mission::MissionState>,
     /// Persistent group & direct chat rooms keyed by room id.
     pub(crate) rooms: BTreeMap<String, super::chat::ChatRoom>,
+    /// Dynamic custom group channels persisted in `<company_root>/channels.json`.
+    pub(crate) channels: super::channels::ChannelBook,
+    /// Per-agent Kanban board persisted in `<company_root>/kanban.json`.
+    pub(crate) kanban: super::kanban::AgentKanbanStore,
     /// Goes up on every change the screen should follow.
     pub changes: u64,
     /// What was handed to someone, typed at once (false) or waiting (true).
@@ -173,6 +190,8 @@ impl Engine {
             ops: Vec::new(),
             missions: BTreeMap::new(),
             rooms: BTreeMap::new(),
+            channels: super::channels::ChannelBook::default(),
+            kanban: super::kanban::AgentKanbanStore::default(),
             changes: 0,
             #[cfg(test)]
             said: Vec::new(),
@@ -199,6 +218,7 @@ impl Engine {
         }
         self.read_requests(host);
         self.send_waiting(host);
+        self.prune_expired_kanban(host);
         let now = host.now_ms();
         // A clock moved back would hold the watch off for as long as it moved.
         if now < self.last_watch {
@@ -277,6 +297,8 @@ impl Engine {
         self.air.clear();
         self.missions.clear();
         self.rooms.clear();
+        self.channels.clear();
+        self.kanban.clear();
         self.requests.reset();
         self.changed();
     }
@@ -308,6 +330,12 @@ impl Engine {
         }
         self.state = Some(State { company: l.company, jobs: l.jobs, roles: l.roles });
         self.missions = super::mission::load_all_missions(&self.root);
+        self.channels = super::channels::ChannelBook::load(&self.root);
+        self.kanban = super::kanban::AgentKanbanStore::load(&self.root);
+        let now_u64 = host.now_ms().max(0) as u64;
+        if self.kanban.prune_expired(now_u64) > 0 {
+            let _ = self.kanban.save(&self.root);
+        }
         // Every member's MCP server runs on Node: asked once, off the UI thread.
         self.begin(host, Op::NodeCheck, "node".into(), "Checking Node.js".into());
         self.sync_floors(host);
@@ -411,24 +439,38 @@ impl Engine {
         Err(self.load_error.clone().unwrap_or_else(|| "The Company is still loading.".into()))
     }
 
-    /// Saves an edited or newly created Role Pack from Team Studio and refreshes affected members.
-    pub fn save_role_pack(&mut self, host: &mut dyn Host, role: RoleDef) -> Result<(), String> {
+    /// Saves a Role Pack together with its `skills/<slug>/SKILL.md` files (pruning deleted skills)
+    /// and refreshes every specialist holding that role.
+    pub fn save_role_pack_with_skills(
+        &mut self,
+        host: &mut dyn Host,
+        role: RoleDef,
+        skills: &[super::role_factory::RoleSkillDraft],
+    ) -> Result<(), String> {
         self.running()?;
-        super::roles::save_one(&self.root, &role).map_err(|e| format!("Role {} could not be saved: {e}", role.id))?;
+        let persisted = super::role_factory::RolePackFactory::save_role_pack_with_skills(&self.root, &role, skills)
+            .map_err(|e| format!("Role {} could not be saved: {e}", role.id))?;
         let affected: Vec<super::types::Person> = if let Some(s) = &mut self.state {
-            if let Some(existing) = s.roles.iter_mut().find(|r| r.id == role.id) {
-                *existing = role.clone();
+            if let Some(existing) = s.roles.iter_mut().find(|r| r.id == persisted.id) {
+                *existing = persisted.clone();
             } else {
-                s.roles.push(role.clone());
+                s.roles.push(persisted.clone());
                 s.roles.sort_by(|a, b| a.id.cmp(&b.id));
             }
             for p in &mut s.company.people {
-                if p.role == role.id {
-                    p.cli = role.cli.clone();
+                if p.role == persisted.id {
+                    super::role_factory::RolePackFactory::sync_person_to_role(
+                        p,
+                        Some(&persisted.cli),
+                        None,
+                        None,
+                        persisted.model.as_deref(),
+                        persisted.effort.as_deref(),
+                    );
                 }
             }
             let _ = store::save_company(&self.root, &s.company);
-            s.company.people.iter().filter(|p| p.role == role.id).cloned().collect()
+            s.company.people.iter().filter(|p| p.role == persisted.id).cloned().collect()
         } else {
             Vec::new()
         };
@@ -437,24 +479,59 @@ impl Engine {
         Ok(())
     }
 
-    /// Switches the AI CLI for a single team member (CEO or specialist) and persists company.json.
+    /// Loads editable `SKILL.md` drafts for `role` from disk (falling back to shipped skills).
+    pub fn load_role_skills(&self, role: &RoleDef) -> Vec<super::role_factory::RoleSkillDraft> {
+        super::role_factory::RolePackFactory::load_skill_drafts(&self.root, role)
+    }
+
+    /// Switches the AI CLI for a single team member (CEO or specialist), sanitizes stale
+    /// incompatible model/effort overrides, and persists company.json.
     pub fn set_person_cli(&mut self, host: &mut dyn Host, person_id: &str, cli: &str) -> Result<(), String> {
         self.running()?;
         let preset = crate::presets::preset(cli).ok_or_else(|| format!("Unknown AI engine: {cli}"))?;
         let chosen = preset.id.to_string();
         let (person, updated_role) = {
             let Some(s) = &mut self.state else { return Ok(()) };
-            let Some(p) = s.company.people.iter_mut().find(|p| p.id == person_id) else {
+            let Some(p_idx) = s.company.people.iter().position(|p| p.id == person_id) else {
                 return Err(format!("Team member {person_id} not found."));
             };
+            let role_id = s.company.people[p_idx].role.clone();
+            let is_founder = s.company.people[p_idx].rank == super::types::Rank::Founder;
+            let (role_m, role_e) = s
+                .roles
+                .iter()
+                .find(|r| r.id == role_id)
+                .map(|r| (r.model.clone(), r.effort.clone()))
+                .unwrap_or((None, None));
+            let (eff_m, eff_e) = super::models::CliModelCatalog::effective(
+                s.company.people[p_idx].model.as_deref(),
+                s.company.people[p_idx].effort.as_deref(),
+                role_m.as_deref(),
+                role_e.as_deref(),
+            );
+            let (clean_model, clean_effort) = super::models::CliModelCatalog::sanitize_for_cli(
+                &chosen,
+                eff_m.as_deref(),
+                eff_e.as_deref(),
+            );
+            let p = &mut s.company.people[p_idx];
             p.cli = chosen.clone();
+            if is_founder {
+                p.model = clean_model.clone();
+                p.effort = clean_effort.clone();
+            } else {
+                p.model = super::models::CliModelCatalog::persist_override(clean_model.clone(), role_m.as_deref());
+                p.effort = super::models::CliModelCatalog::persist_override(clean_effort.clone(), role_e.as_deref());
+            }
             p.session = None;
             let p_clone = p.clone();
             let mut role_to_save = None;
-            if p_clone.rank == super::types::Rank::Founder
-                && let Some(r) = s.roles.iter_mut().find(|r| r.id == p_clone.role)
+            if is_founder
+                && let Some(r) = s.roles.iter_mut().find(|r| r.id == role_id)
             {
                 r.cli = chosen;
+                r.model = clean_model;
+                r.effort = clean_effort;
                 role_to_save = Some(r.clone());
             }
             store::save_company(&self.root, &s.company).map_err(|e| format!("{e:#}"))?;
@@ -468,11 +545,73 @@ impl Engine {
         Ok(())
     }
 
-    /// Applies one AI CLI across the entire team (CEO, all specialists, and all Role Packs).
-    pub fn set_team_ai(&mut self, host: &mut dyn Host, cli: &str) -> Result<(), String> {
+    /// Updates a single team member's model and/or reasoning effort for their active CLI and persists company.json.
+    pub fn set_person_model_effort(
+        &mut self,
+        host: &mut dyn Host,
+        person_id: &str,
+        model: Option<&str>,
+        effort: Option<&str>,
+    ) -> Result<(), String> {
+        self.running()?;
+        let (person, updated_role) = {
+            let Some(s) = &mut self.state else { return Ok(()) };
+            let Some(p_idx) = s.company.people.iter().position(|p| p.id == person_id) else {
+                return Err(format!("Team member {person_id} not found."));
+            };
+            let role_id = s.company.people[p_idx].role.clone();
+            let is_founder = s.company.people[p_idx].rank == super::types::Rank::Founder;
+            let (role_m, role_e) = s
+                .roles
+                .iter()
+                .find(|r| r.id == role_id)
+                .map(|r| (r.model.clone(), r.effort.clone()))
+                .unwrap_or((None, None));
+            let (clean_model, clean_effort) = super::models::CliModelCatalog::sanitize_for_cli(
+                &s.company.people[p_idx].cli,
+                model,
+                effort,
+            );
+            let p = &mut s.company.people[p_idx];
+            if is_founder {
+                p.model = clean_model.clone();
+                p.effort = clean_effort.clone();
+            } else {
+                p.model = super::models::CliModelCatalog::persist_override(clean_model.clone(), role_m.as_deref());
+                p.effort = super::models::CliModelCatalog::persist_override(clean_effort.clone(), role_e.as_deref());
+            }
+            let p_clone = p.clone();
+            let mut role_to_save = None;
+            if is_founder
+                && let Some(r) = s.roles.iter_mut().find(|r| r.id == role_id)
+            {
+                r.model = clean_model;
+                r.effort = clean_effort;
+                role_to_save = Some(r.clone());
+            }
+            store::save_company(&self.root, &s.company).map_err(|e| format!("{e:#}"))?;
+            (p_clone, role_to_save)
+        };
+        if let Some(r) = updated_role {
+            let _ = super::roles::save_one(&self.root, &r);
+        }
+        self.refresh_files(host, &[person], false);
+        self.changed();
+        Ok(())
+    }
+
+    /// Applies one AI CLI (and optional model/effort) across the entire team (CEO, all specialists, and all Role Packs).
+    pub fn set_team_ai_config(
+        &mut self,
+        host: &mut dyn Host,
+        cli: &str,
+        model: Option<&str>,
+        effort: Option<&str>,
+    ) -> Result<(), String> {
         self.running()?;
         let preset = crate::presets::preset(cli).ok_or_else(|| format!("Unknown AI engine: {cli}"))?;
         let chosen = preset.id.to_string();
+        let (clean_model, clean_effort) = super::models::CliModelCatalog::sanitize_for_cli(&chosen, model, effort);
         let (people, roles) = {
             let Some(s) = &mut self.state else { return Ok(()) };
             for p in &mut s.company.people {
@@ -480,9 +619,13 @@ impl Engine {
                     p.cli = chosen.clone();
                     p.session = None;
                 }
+                p.model = clean_model.clone();
+                p.effort = clean_effort.clone();
             }
             for r in &mut s.roles {
                 r.cli = chosen.clone();
+                r.model = clean_model.clone();
+                r.effort = clean_effort.clone();
             }
             store::save_company(&self.root, &s.company).map_err(|e| format!("{e:#}"))?;
             (s.company.people.clone(), s.roles.clone())
@@ -493,6 +636,12 @@ impl Engine {
         self.refresh_files(host, &people, false);
         self.changed();
         Ok(())
+    }
+
+    /// Applies one AI CLI across the entire team (clearing incompatible model/effort overrides).
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn set_team_ai(&mut self, host: &mut dyn Host, cli: &str) -> Result<(), String> {
+        self.set_team_ai_config(host, cli, None, None)
     }
 
     /// Connects a project folder as a Company floor immediately.
@@ -543,6 +692,11 @@ impl Engine {
             let taken: Vec<String> = s.company.people.iter().map(|p| p.name.clone()).chain(seats.iter().cloned()).collect();
             let name = owner::name_for_new(&role.title, &taken);
             let id = format!("p{}", crate::board::uid(""));
+            let (role_model, role_effort) = super::models::CliModelCatalog::sanitize_for_cli(
+                &chosen,
+                role.model.as_deref(),
+                role.effort.as_deref(),
+            );
             let person = super::types::Person {
                 id: id.clone(),
                 name,
@@ -551,6 +705,8 @@ impl Engine {
                 floor: Some(floor_id),
                 boss: Some(super::types::FOUNDER_ID.into()),
                 cli: chosen,
+                model: role_model,
+                effort: role_effort,
                 look: role.look.clone(),
                 session: None,
                 worktree: None,
@@ -591,6 +747,11 @@ impl Engine {
                 let taken: Vec<String> = s.company.people.iter().map(|p| p.name.clone()).chain(seats.iter().cloned()).collect();
                 let name = owner::name_for_new(&role.title, &taken);
                 let id = format!("p{}", crate::board::uid(""));
+                let (role_model, role_effort) = super::models::CliModelCatalog::sanitize_for_cli(
+                    &chosen,
+                    role.model.as_deref(),
+                    role.effort.as_deref(),
+                );
                 let person = super::types::Person {
                     id: id.clone(),
                     name,
@@ -599,6 +760,8 @@ impl Engine {
                     floor: Some(floor_id.clone()),
                     boss: Some(super::types::FOUNDER_ID.into()),
                     cli: chosen.clone(),
+                    model: role_model,
+                    effort: role_effort,
                     look: role.look.clone(),
                     session: None,
                     worktree: None,
@@ -653,6 +816,8 @@ impl Engine {
             flights: self.air.flights(),
             missions: self.missions.clone(),
             rooms: self.rooms.clone(),
+            channels: self.channels.all().to_vec(),
+            kanban: self.kanban.all().to_vec(),
             locked_by_other: self.elsewhere,
             error: self.load_error.clone(),
             ..CompanyView::default()

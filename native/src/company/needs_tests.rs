@@ -70,7 +70,7 @@ fn shows_a_plan_with_what_it_will_cost_you_in_people() {
 
 #[test]
 fn shows_what_you_are_approving_hires_cards_per_floor_the_cap_and_every_new_role_in_full() {
-    let new_roles = vec![NewRole { id: "analyst".into(), title: "Analyst".into(), department: "Data".into(), prompt: "Line one.\nLine two.".into() }];
+    let new_roles = vec![NewRole { id: "analyst".into(), title: "Analyst".into(), department: "Data".into(), prompt: "Line one.\nLine two.".into(), ..Default::default() }];
     let p = JobPlan {
         token_cap: Some(900),
         new_roles: Some(new_roles.clone()),
@@ -85,6 +85,8 @@ fn shows_what_you_are_approving_hires_cards_per_floor_the_cap_and_every_new_role
         department: String::new(),
         rank: Rank::Staff,
         cli: "claude".into(),
+        model: None,
+        effort: None,
         deny_tools: Vec::new(),
         look: Look::default(),
         prompt: String::new(),

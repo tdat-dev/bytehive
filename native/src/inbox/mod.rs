@@ -119,6 +119,7 @@ struct Job {
     id: String,
     text: String,
     started: u64,
+    last_dismiss: u64,
     typer: Option<Typer>,
 }
 
@@ -281,6 +282,11 @@ impl Inbox {
 
 }
 
+#[inline(never)]
+fn push_boxed<E: IntoElement>(out: &mut Vec<AnyElement>, make: impl FnOnce() -> E) {
+    out.push(make().into_any_element());
+}
+
 impl Render for Inbox {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let _span = crate::stall::span("render");
@@ -291,26 +297,92 @@ impl Render for Inbox {
         let history = self.history_view(cx);
         let view = self.view(cx);
         self.company_land(window, cx);
-        let body = if self.company.open {
-            self.company_page(window, cx)
+        let body = self.render_body(&view, window, cx);
+        let overlays = self.render_overlays(&view, history, window, cx);
+        self.render_root(body, overlays, cx)
+    }
+}
+
+impl Inbox {
+    #[inline(never)]
+    fn render_body(&mut self, view: &View, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        if self.company.open {
+            self.render_company_body(window, cx)
         } else {
-            self.agents_view(&view, cx).into_any_element()
-        };
-        let sheet = self.sheet.as_ref().map(|sheet| self.sheet_view(sheet, cx));
-        let menu = self.menu.as_ref().filter(|m| m.index < self.fleet.seats.len()).map(|m| self.menu_view(m, &view, cx));
-        let confirm = self.removing.filter(|i| *i < self.fleet.seats.len()).map(|i| self.confirm_view(i, cx));
-        let palette = self.palette.as_ref().map(|p| self.palette_view(p, &view, cx));
-        let settings = self.settings.as_ref().map(|s| self.settings_view(s, cx));
-        let sessions = self.sessions.as_ref().map(|s| self.sessions_view(s, window, cx));
-        let popup = self.popup.as_ref().map(|p| self.popup_view(p, cx));
-        let memory = self.memory.as_ref().map(|m| self.memory_view(m, cx));
-        let dialogs = self.dialogs(window, cx);
-        let toast = self.toast_view();
-        let tip = self.tip_view();
-        let browser_card = self.browser_card_view(window, cx);
-        let browser_asks = self.browser_asks_view(window, cx);
-        let update_card = self.update_card(cx);
-        let changes = self.changes.as_ref().and_then(|c| self.changes_view(c, cx));
+            self.render_agents_body(view, cx)
+        }
+    }
+
+    #[inline(never)]
+    fn render_company_body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        self.company_page(window, cx)
+    }
+
+    #[inline(never)]
+    fn render_agents_body(&self, view: &View, cx: &mut Context<Self>) -> AnyElement {
+        self.agents_view(view, cx).into_any_element()
+    }
+
+    #[inline(never)]
+    fn render_overlays(
+        &mut self,
+        view: &View,
+        history: Option<AnyElement>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let mut out = Vec::with_capacity(6);
+        if let Some(el) = self.browser_card_view(window, cx) {
+            out.push(el);
+        }
+        if let Some(el) = self.changes.as_ref().and_then(|c| self.changes_view(c, cx)) {
+            out.push(el);
+        }
+        if let Some(el) = history {
+            out.push(el);
+        }
+        if let Some(sheet) = self.sheet.as_ref() {
+            push_boxed(&mut out, || self.sheet_view(sheet, cx));
+        }
+        if let Some(s) = self.settings.as_ref() {
+            push_boxed(&mut out, || self.settings_view(s, cx));
+        }
+        if let Some(s) = self.sessions.as_ref() {
+            push_boxed(&mut out, || self.sessions_view(s, window, cx));
+        }
+        if let Some(m) = self.memory.as_ref() {
+            push_boxed(&mut out, || self.memory_view(m, cx));
+        }
+        if let Some(el) = self.browser_asks_view(window, cx) {
+            out.push(el);
+        }
+        out.extend(self.dialogs(window, cx));
+        if let Some(p) = self.popup.as_ref() {
+            push_boxed(&mut out, || self.popup_view(p, cx));
+        }
+        if let Some(m) = self.menu.as_ref().filter(|m| m.index < self.fleet.seats.len()) {
+            push_boxed(&mut out, || self.menu_view(m, view, cx));
+        }
+        if let Some(i) = self.removing.filter(|i| *i < self.fleet.seats.len()) {
+            push_boxed(&mut out, || self.confirm_view(i, cx));
+        }
+        if let Some(p) = self.palette.as_ref() {
+            push_boxed(&mut out, || self.palette_view(p, view, cx));
+        }
+        if let Some(el) = self.update_card(cx) {
+            out.push(el);
+        }
+        if let Some(el) = self.tip_view() {
+            out.push(el);
+        }
+        if let Some(el) = self.toast_view() {
+            out.push(el);
+        }
+        out
+    }
+
+    #[inline(never)]
+    fn render_root(&self, body: AnyElement, overlays: Vec<AnyElement>, cx: &mut Context<Self>) -> AnyElement {
         div()
             .relative()
             .size_full()
@@ -322,26 +394,9 @@ impl Render for Inbox {
             .font_family("Geist")
             .line_height(relative(1.2))
             .child(body)
-            .children(browser_card)
-            .children(changes)
-            .children(history)
-            .children(sheet)
-            .children(settings)
-            .children(sessions)
-            .children(memory)
-            .children(browser_asks)
-            .children(dialogs)
-            .children(popup)
-            .children(menu)
-            .children(confirm)
-            .children(palette)
-            .children(update_card)
-            .children(tip)
-            .children(toast)
+            .children(overlays)
+            .into_any_element()
     }
-}
-
-impl Inbox {
     /// Whether any blocking modal dialog or sheet is open on top of the workspace.
     pub(super) fn dialog_up(&self) -> bool {
         self.sheet.is_some()

@@ -20,6 +20,9 @@ const ECHO_MS: i64 = 500;
 /// Output this recent means a turn is going on (supervise's WORKING_MS).
 const WORKING_MS: i64 = supervise::task_state::WORKING_MS as i64;
 
+/// Minimum gap between automatic survey-skip keypresses so we never spam a terminal.
+const SURVEY_DISMISS_MS: i64 = 2000;
+
 /// A message waiting for its person to be ready (deliverTask in spawnmodal.ts).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Pending {
@@ -29,6 +32,8 @@ pub struct Pending {
     start: i64,
     /// A question was on screen: when it went away, None while it is still there.
     answered: Option<Option<i64>>,
+    /// When a feedback survey skip key was last sent for this queued message.
+    last_dismiss: Option<i64>,
 }
 
 impl Engine {
@@ -145,13 +150,18 @@ impl Engine {
             spawned_at = after.spawned_at;
         }
         let left = if running { BOOT_MS - (now - spawned_at.unwrap_or(0)) } else { BOOT_MS };
-        let ready = left <= 0 && !seat.asking && seat.at_prompt;
+        let ready = left <= 0 && !seat.asking && !seat.survey && seat.at_prompt;
         #[cfg(test)]
         self.said.push((p.id.clone(), text.to_string(), !ready));
         if ready {
             host.type_message(&p.id, text);
         } else {
-            self.outbox.push(Pending { person: p.id, text: text.to_string(), start: now + left.max(0), answered: None });
+            let mut last_dismiss = None;
+            if seat.survey {
+                host.dismiss_survey(&p.id);
+                last_dismiss = Some(now);
+            }
+            self.outbox.push(Pending { person: p.id, text: text.to_string(), start: now + left.max(0), answered: None, last_dismiss });
         }
     }
 
@@ -174,6 +184,18 @@ impl Engine {
                     keep.push(m);
                 } else {
                     host.log(&format!("A message for {} was not delivered: they did not start.", m.person));
+                }
+                continue;
+            }
+            if seat.survey {
+                if m.last_dismiss.is_none_or(|t| now - t >= SURVEY_DISMISS_MS) {
+                    host.dismiss_survey(&m.person);
+                    m.last_dismiss = Some(now);
+                }
+                if now - m.start <= GIVE_UP_MS {
+                    keep.push(m);
+                } else {
+                    host.log(&format!("A message for {} was not delivered: feedback survey stayed on screen.", m.person));
                 }
                 continue;
             }
@@ -246,6 +268,14 @@ impl Engine {
             self.apply_hire_staff(host, &req);
             return;
         }
+        if matches!(req, CompanyRequest::TaskCreate { .. }) {
+            self.apply_task_create(host, &req);
+            return;
+        }
+        if matches!(req, CompanyRequest::TaskTransition { .. }) {
+            self.apply_task_transition(host, &req);
+            return;
+        }
         if matches!(
             req,
             CompanyRequest::TeamPost { .. } | CompanyRequest::StageSubmit { .. } | CompanyRequest::StageVerdict { .. }
@@ -263,7 +293,9 @@ impl Engine {
             | CompanyRequest::StageSubmit { ts, from, .. }
             | CompanyRequest::StageVerdict { ts, from, .. }
             | CompanyRequest::RoomPost { ts, from, .. }
-            | CompanyRequest::HireStaff { ts, from, .. } => (*ts, from.clone()),
+            | CompanyRequest::HireStaff { ts, from, .. }
+            | CompanyRequest::TaskCreate { ts, from, .. }
+            | CompanyRequest::TaskTransition { ts, from, .. } => (*ts, from.clone()),
         };
         let now = host.now_ms();
         for e in &r.effects {
@@ -277,51 +309,27 @@ impl Engine {
             self.state = Some(r.state);
             self.try_persist(host, &jobs);
         }
-        // Mirror CEO job_finish summaries and peer fleet_send messages into chat rooms so
-        // the center chat always reflects live answers without extra agent wakes.
+        // Mirror CEO job_finish summaries into chat rooms. Internal `fleet_send` (CompanyRequest::Message)
+        // stays strictly terminal-to-terminal and never leaks into #team-hq or project chat rooms.
         if let Some(company) = self.state.as_ref().map(|st| st.company.clone())
             && let Some(sender) = person_by_id(&company, &from).cloned()
+            && let CompanyRequest::JobDone { job, summary, .. } = &req
         {
-            match &req {
-                CompanyRequest::JobDone { job, summary, .. } => {
-                    let display = if sender.rank == Rank::Founder { "CEO" } else { sender.name.as_str() };
-                    let mroom = Self::room_for_mission(job);
-                    self.mirror_to_room(&mroom, None, ts, &sender.id, display, &sender.role, "ceo", summary, None, None);
-                    self.mirror_to_room(
-                        super::super::chat::HQ_ROOM,
-                        None,
-                        ts,
-                        &sender.id,
-                        display,
-                        &sender.role,
-                        "ceo",
-                        &format!("[{job}] {summary}"),
-                        None,
-                        None,
-                    );
-                }
-                CompanyRequest::Message { to, message, .. } => {
-                    let target_tag = to.as_deref().map(|t| format!("@{t} ")).unwrap_or_default();
-                    let room_id = sender
-                        .floor
-                        .as_deref()
-                        .map(Self::room_for_floor)
-                        .unwrap_or_else(|| super::super::chat::HQ_ROOM.to_string());
-                    self.mirror_to_room(
-                        &room_id,
-                        sender.floor.as_deref(),
-                        ts,
-                        &sender.id,
-                        &sender.name,
-                        &sender.role,
-                        if sender.rank == Rank::Founder { "ceo" } else { "specialist" },
-                        &format!("{target_tag}{message}"),
-                        None,
-                        None,
-                    );
-                }
-                _ => {}
-            }
+            let display = if sender.rank == Rank::Founder { "CEO" } else { sender.name.as_str() };
+            let mroom = Self::room_for_mission(job);
+            self.mirror_to_room(&mroom, None, ts, &sender.id, display, &sender.role, "ceo", summary, None, None);
+            self.mirror_to_room(
+                super::super::chat::HQ_ROOM,
+                None,
+                ts,
+                &sender.id,
+                display,
+                &sender.role,
+                "ceo",
+                &format!("[{job}] {summary}"),
+                None,
+                None,
+            );
         }
         self.run(host, r.effects);
     }

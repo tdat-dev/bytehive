@@ -111,8 +111,22 @@ describe("a member's tools", () => {
     expect(requests()).toEqual([]);
   });
   it("take newRoles through job_plan", async () => {
-    const newRoles = [{ id: "analyst", title: "Analyst", department: "Data", prompt: "Reads numbers." }];
-    await (await connect("founder")).callTool({ name: "job_plan", arguments: { job: "J-0001", summary: "s", cards: [], hires: [], newRoles } });
+    const client = await connect("founder");
+    const thin = [{ id: "analyst", title: "Analyst", department: "Data", prompt: "Reads numbers." }];
+    expect((await client.callTool({ name: "job_plan", arguments: { job: "J-0001", summary: "s", cards: [], hires: [], newRoles: thin } })).isError).toBe(true);
+    const deepPrompt = [
+      "## Mission & Domain Mastery",
+      "You are a Senior Data Analyst owning pipeline diagnostics, SQL auditing, and metric integrity for the company.",
+      "## Step-by-Step SOP & Frameworks",
+      "1. Inspect raw schemas and billing ledgers before computing conversion rates.",
+      "2. Apply cohort analysis frameworks with explicit date windows and denominators.",
+      "## Hard Guardrails & Anti-Patterns",
+      "- Never fabricate numbers or mix unverified estimates with audited metrics.",
+      "## Quality Bar & Verification Rubric",
+      "- Verify every query result against source records and document caveats before handoff.",
+    ].join("\n");
+    const newRoles = [{ id: "analyst", title: "Analyst", department: "Data", prompt: deepPrompt, handoffTemplate: "## Summary\n- Findings\n## Verification\n- Checks run" }];
+    expect((await client.callTool({ name: "job_plan", arguments: { job: "J-0001", summary: "s", cards: [], hires: [], newRoles } })).isError).toBeFalsy();
     expect(requests()).toEqual([expect.objectContaining({ type: "plan", plan: expect.objectContaining({ newRoles }) })]);
   });
   it("let the Founder read a floor's board and nobody else", async () => {

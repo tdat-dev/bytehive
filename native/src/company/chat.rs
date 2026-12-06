@@ -116,6 +116,8 @@ pub struct ChatMessage {
     pub artifact: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pin_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub activity: Option<crate::company::activity::MessageActivity>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -205,6 +207,7 @@ impl ChatRoom {
             mentions,
             artifact,
             pin_id: pin_id.clone(),
+            activity: None,
         };
         self.messages.push(msg);
         if self.messages.len() > MAX_HOT_MESSAGES {
@@ -259,6 +262,31 @@ impl ChatRoom {
         }
         kp.resolved = true;
         kp.resolved_by = Some(by.to_string());
+        true
+    }
+
+    /// Marks every currently unresolved KeyPoint in the room as resolved. Returns how many changed.
+    pub fn resolve_all_key_points(&mut self, by: &str) -> usize {
+        let mut count = 0usize;
+        for kp in &mut self.key_points {
+            if !kp.resolved {
+                kp.resolved = true;
+                kp.resolved_by = Some(by.to_string());
+                count += 1;
+            }
+        }
+        count
+    }
+
+    /// Deletes an Owner-authored message by sequence number and resolves its linked pin if any.
+    pub fn delete_owner_message(&mut self, seq: u64) -> bool {
+        let Some(idx) = self.messages.iter().position(|m| m.seq == seq && m.from_id == "owner") else {
+            return false;
+        };
+        let removed = self.messages.remove(idx);
+        if let Some(pid) = removed.pin_id {
+            self.resolve_key_point(&pid, "You");
+        }
         true
     }
 
@@ -347,39 +375,45 @@ pub fn parse_mentions(text: &str) -> Vec<String> {
     out
 }
 
-/// Resolves target person IDs to wake from explicit `notify` names + `@mentions` in text.
-/// Never broadcasts to idle teammates unless explicitly addressed via `@all` (still capped to floor).
+/// Resolves target person IDs to wake from explicit `notify` or prose `@mentions`.
+/// Rules:
+/// - `notify = Some(&[])` (explicit silent FYI): wakes NOBODY, even if prose mentions `@Name`.
+/// - `notify = Some(list)` (non-empty): wakes strictly the names/roles in `list`.
+/// - `notify = None` (omitted): wakes from prose `@mentions` (including `@channel`/`@team`/`@all`).
+/// - When `allowed_members = Some(members)` (custom `ch-*` channels), all wakes are strictly scoped to `members`.
 pub fn resolve_wake_targets(
     company: &Company,
     sender_id: &str,
     floor_id: Option<&str>,
-    notify: &[String],
+    notify: Option<&[String]>,
+    allowed_members: Option<&[String]>,
     text: &str,
 ) -> Vec<String> {
-    let mut names: Vec<String> = notify
-        .iter()
-        .map(|s| s.trim().trim_start_matches('@').to_ascii_lowercase())
-        .filter(|s| !s.is_empty())
-        .collect();
-    for m in parse_mentions(text) {
-        if !names.contains(&m) {
-            names.push(m);
-        }
-    }
+    let names: Vec<String> = match notify {
+        Some([]) => return Vec::new(),
+        Some(list) => list
+            .iter()
+            .map(|s| s.trim().trim_start_matches('@').to_ascii_lowercase())
+            .filter(|s| !s.is_empty())
+            .collect(),
+        None => parse_mentions(text),
+    };
+    let in_scope = |pid: &str| allowed_members.is_none_or(|m| m.iter().any(|x| x == pid));
     let mut ids: Vec<String> = Vec::new();
     for token in names {
         if token == "ceo" || token == FOUNDER_ID {
-            if sender_id != FOUNDER_ID && !ids.contains(&FOUNDER_ID.to_string()) {
+            if sender_id != FOUNDER_ID && in_scope(FOUNDER_ID) && !ids.contains(&FOUNDER_ID.to_string()) {
                 ids.push(FOUNDER_ID.to_string());
             }
             continue;
         }
-        if token == "team" || token == "all" {
+        if token == "team" || token == "all" || token == "channel" {
             for p in &company.people {
-                if p.id == sender_id {
+                if p.id == sender_id || !in_scope(&p.id) {
                     continue;
                 }
-                let on_floor = p.rank == super::types::Rank::Founder
+                let on_floor = allowed_members.is_some()
+                    || p.rank == super::types::Rank::Founder
                     || floor_id.is_none_or(|f| p.floor.as_deref() == Some(f));
                 if on_floor && !ids.contains(&p.id) {
                     ids.push(p.id.clone());
@@ -387,21 +421,21 @@ pub fn resolve_wake_targets(
             }
             continue;
         }
-        // Match by person name or role (preferring active floor first).
+        // Match by person id, name, or role (preferring active floor first).
         let matched: Option<&Person> = company
             .people
             .iter()
-            .filter(|p| p.id != sender_id)
+            .filter(|p| p.id != sender_id && in_scope(&p.id))
             .find(|p| {
                 floor_id.is_none_or(|f| p.floor.as_deref() == Some(f))
-                    && (p.name.eq_ignore_ascii_case(&token) || p.role.eq_ignore_ascii_case(&token))
+                    && (p.id.eq_ignore_ascii_case(&token) || p.name.eq_ignore_ascii_case(&token) || p.role.eq_ignore_ascii_case(&token))
             })
             .or_else(|| {
                 company
                     .people
                     .iter()
-                    .filter(|p| p.id != sender_id)
-                    .find(|p| p.name.eq_ignore_ascii_case(&token) || p.role.eq_ignore_ascii_case(&token))
+                    .filter(|p| p.id != sender_id && in_scope(&p.id))
+                    .find(|p| p.id.eq_ignore_ascii_case(&token) || p.name.eq_ignore_ascii_case(&token) || p.role.eq_ignore_ascii_case(&token))
             });
         if let Some(p) = matched
             && !ids.contains(&p.id)

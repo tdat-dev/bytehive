@@ -28,9 +28,11 @@ pub struct Fake {
     /// What a seat starting under this name boots into, as a CLI writes its session.
     pub on_boot: HashMap<String, Restore>,
     pub asking: bool,
+    pub survey: bool,
     pub starting: bool,
     pub typed: Vec<(String, String)>,
     pub keys: Vec<String>,
+    pub dismissed: Vec<String>,
     pub restarts: Vec<String>,
     pub boards: HashMap<String, Board>,
     pub board_reads: Vec<String>,
@@ -70,6 +72,8 @@ fn role(id: &str, rank: Rank) -> RoleDef {
         department: "d".into(),
         rank,
         cli: "claude".into(),
+        model: None,
+        effort: None,
         deny_tools: Vec::new(),
         look: Look::default(),
         prompt: format!("You are the {id}."),
@@ -97,9 +101,11 @@ impl Fake {
             spawn_fails: HashSet::new(),
             on_boot: HashMap::new(),
             asking: false,
+            survey: false,
             starting: false,
             typed: Vec::new(),
             keys: Vec::new(),
+            dismissed: Vec::new(),
             restarts: Vec::new(),
             boards: HashMap::new(),
             board_reads: Vec::new(),
@@ -225,7 +231,8 @@ impl Host for Fake {
         let s = self.seats.get(person)?;
         let mut v = s.view.clone();
         v.asking |= self.asking;
-        v.at_prompt = v.at_prompt && !self.starting;
+        v.survey |= self.survey;
+        v.at_prompt = v.at_prompt && !self.starting && !v.survey;
         Some(v)
     }
     fn seat_names(&self) -> Vec<String> {
@@ -268,6 +275,9 @@ impl Host for Fake {
     }
     fn interrupt(&mut self, person: &str) {
         self.keys.push(person.into());
+    }
+    fn dismiss_survey(&mut self, person: &str) {
+        self.dismissed.push(person.into());
     }
     fn folder_exists(&self, dir: &str) -> bool {
         !self.gone.contains(dir)

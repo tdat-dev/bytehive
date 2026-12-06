@@ -72,6 +72,38 @@ pub fn prepare(lean: &Path, owner: &Path, laws: &str) -> io::Result<()> {
     Ok(())
 }
 
+/// Applies a per-person model override into the prepared `<lean>/opencode.json` file
+/// without touching the owner's global OpenCode config. When `model` resets to default and
+/// the owner has no global `opencode.json`, clears any stale `"model"` override from `<lean>/opencode.json`.
+pub fn apply_model_override(lean: &Path, owner: &Path, model: Option<&str>) -> io::Result<()> {
+    let path = lean.join("opencode.json");
+    let chosen = model.map(str::trim).filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("default"));
+    match chosen {
+        Some(m) => {
+            let mut val = std::fs::read_to_string(&path)
+                .ok()
+                .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw.trim_start_matches('\u{feff}')).ok())
+                .unwrap_or_else(|| serde_json::json!({}));
+            if let Some(obj) = val.as_object_mut() {
+                obj.insert("model".into(), serde_json::Value::String(m.to_string()));
+            }
+            let text = serde_json::to_string_pretty(&val).map_err(io::Error::other)?;
+            super::write_file(&path, &text)
+        }
+        None => {
+            if !owner.join("opencode.json").exists()
+                && let Ok(raw) = std::fs::read_to_string(&path)
+                && let Ok(mut val) = serde_json::from_str::<serde_json::Value>(raw.trim_start_matches('\u{feff}'))
+                && val.as_object_mut().and_then(|obj| obj.remove("model")).is_some()
+            {
+                let text = serde_json::to_string_pretty(&val).map_err(io::Error::other)?;
+                super::write_file(&path, &text)?;
+            }
+            Ok(())
+        }
+    }
+}
+
 /// A directory junction `link` to `target`: no admin rights needed, unlike a symlink.
 #[cfg(windows)]
 fn junction(link: &Path, target: &Path) -> io::Result<()> {

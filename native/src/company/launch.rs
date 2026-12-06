@@ -242,8 +242,23 @@ pub fn cli_launch(
         // Ensure global config-file CLIs point at this app's live bytehive-mcp.mjs before launch.
         crate::harness::sync_globals();
     }
+    let (eff_model, eff_effort) = super::models::CliModelCatalog::effective(
+        person.model.as_deref(),
+        person.effort.as_deref(),
+        role.model.as_deref(),
+        role.effort.as_deref(),
+    );
+    let model_args = super::models::CliModelCatalog::launch_model_args(
+        canonical,
+        eff_model.as_deref(),
+        eff_effort.as_deref(),
+    );
     match canonical.to_ascii_lowercase().as_str() {
-        "claude" => (args(role, files), envs),
+        "claude" => {
+            let mut a = args(role, files);
+            a.extend(model_args);
+            (a, envs)
+        }
         "codex" => {
             let prompt_path = files.prompt.to_string_lossy().replace('\\', "/");
             let role_line = format!(
@@ -255,6 +270,7 @@ pub fn cli_launch(
             .collect::<String>();
             let mut a = crate::guard::codex_args();
             a.extend(crate::harness::codex::args(&role_line, Some(mcp_server)));
+            a.extend(model_args);
             (a, envs)
         }
         "opencode" => {
@@ -264,6 +280,7 @@ pub fn cli_launch(
             {
                 let dir = person_dir(root, person).join("opencode");
                 if crate::harness::opencode::prepare(&dir, &owner, &full_prompt).is_ok() {
+                    let _ = crate::harness::opencode::apply_model_override(&dir, &owner, eff_model.as_deref());
                     let plan = crate::harness::opencode::plan(Some(&dir));
                     envs.extend(plan.env);
                     return (plan.args, envs);
@@ -286,9 +303,11 @@ pub fn cli_launch(
                     });
                 }
                 envs.extend(plan.env);
-                return (plan.args, envs);
+                let mut a = plan.args;
+                a.extend(model_args);
+                return (a, envs);
             }
-            (Vec::new(), envs)
+            (model_args, envs)
         }
         "cursor-agent" | "cursor" => {
             if !run_dir.trim().is_empty()
@@ -305,11 +324,13 @@ pub fn cli_launch(
                     });
                 }
                 envs.extend(plan.env);
-                return (plan.args, envs);
+                let mut a = plan.args;
+                a.extend(model_args);
+                return (a, envs);
             }
-            (Vec::new(), envs)
+            (model_args, envs)
         }
-        _ => (Vec::new(), envs),
+        _ => (model_args, envs),
     }
 }
 
@@ -338,9 +359,62 @@ fn person_dir(root: &Path, person: &Person) -> PathBuf {
 
 pub const TEAM_BRAIN_FILE: &str = "team-brain.md";
 
+/// Writes a person's role skills into `people/<id>/skills/<slug>/SKILL.md`, pruning removed skills.
+/// Returns `(slug, file_path, content)` so non-Claude CLIs can inline or index them in `prompt.md`.
+fn write_role_skills(root: &Path, p: &Person, role: &RoleDef) -> io::Result<Vec<(String, PathBuf, String)>> {
+    let skills = role_skills(root, role);
+    let base = person_dir(root, p).join("skills");
+    let mut written = Vec::new();
+    for s in skills {
+        let file = base.join(&s.name).join("SKILL.md");
+        write_new(&file, &s.text)?;
+        written.push((s.name, file, s.text));
+    }
+    if let Ok(entries) = std::fs::read_dir(&base) {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if !written.iter().any(|(slug, _, _)| slug == &name) {
+                let path = entry.path();
+                if path.is_dir() {
+                    let _ = std::fs::remove_dir_all(&path);
+                } else {
+                    let _ = std::fs::remove_file(&path);
+                }
+            }
+        }
+    }
+    Ok(written)
+}
+
+const INLINE_SKILLS_MAX_CHARS: usize = 4000;
+
 fn write_prompt(root: &Path, p: &Person, role: &RoleDef, c: &Company) -> io::Result<PathBuf> {
     let path = person_dir(root, p).join("prompt.md");
     let mut prompt = compose_prompt(p, role, c);
+    let skills = write_role_skills(root, p, role)?;
+    let is_claude = crate::presets::preset(&p.cli)
+        .map(|pr| pr.id)
+        .unwrap_or(&p.cli)
+        .eq_ignore_ascii_case("claude");
+    // Claude loads skills natively via `--plugin-dir`; non-Claude CLIs (agy, codex, opencode, cursor)
+    // receive their Role Pack SKILL.md files inline when compact or as an explicit path index.
+    if !is_claude && !skills.is_empty() {
+        let total_chars: usize = skills.iter().map(|(_, _, t)| t.chars().count()).sum();
+        prompt.push_str("\n\n## Role Skills\n");
+        if total_chars <= INLINE_SKILLS_MAX_CHARS {
+            for (slug, file, text) in &skills {
+                let norm = file.to_string_lossy().replace('\\', "/");
+                prompt.push_str(&format!("\n### Skill: {slug} ({norm})\n{}\n", text.trim()));
+            }
+        } else {
+            prompt.push_str("Read the matching `SKILL.md` file below before executing work in that area:\n");
+            for (slug, file, text) in &skills {
+                let norm = file.to_string_lossy().replace('\\', "/");
+                let first = text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("Role skill guidance");
+                prompt.push_str(&format!("- **{slug}**: `{norm}` — {first}\n"));
+            }
+        }
+    }
     if let Ok(brain) = std::fs::read_to_string(root.join(TEAM_BRAIN_FILE)) {
         let brain = brain.trim();
         if !brain.is_empty() {
@@ -364,16 +438,36 @@ fn write_mcp(root: &Path, p: &Person, role: &RoleDef, server: &Path) -> io::Resu
     Ok(path)
 }
 
-/// A person's plugin from their role's skills. Gives back its folder, or None with no skills.
+/// A person's plugin from their role's skills. Prunes deleted skills so Claude never loads
+/// stale SKILL.md files. Gives back its folder, or None when the role has no skills.
 fn write_plugin(root: &Path, p: &Person, role: &RoleDef) -> io::Result<Option<PathBuf>> {
     let skills = role_skills(root, role);
+    let base = person_dir(root, p).join("plugin");
+    let skills_dir = base.join("skills");
     if skills.is_empty() {
+        if skills_dir.exists() {
+            let _ = std::fs::remove_dir_all(&skills_dir);
+        }
         return Ok(None);
     }
-    let base = person_dir(root, p).join("plugin");
     write_new(&base.join(".claude-plugin").join("plugin.json"), &plugin_manifest(p))?;
+    let mut keep: Vec<String> = Vec::with_capacity(skills.len());
     for s in skills {
-        write_new(&base.join("skills").join(&s.name).join("SKILL.md"), &s.text)?;
+        write_new(&skills_dir.join(&s.name).join("SKILL.md"), &s.text)?;
+        keep.push(s.name);
+    }
+    if let Ok(entries) = std::fs::read_dir(&skills_dir) {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if !keep.iter().any(|k| k == &name) {
+                let path = entry.path();
+                if path.is_dir() {
+                    let _ = std::fs::remove_dir_all(&path);
+                } else {
+                    let _ = std::fs::remove_file(&path);
+                }
+            }
+        }
     }
     Ok(Some(base))
 }
