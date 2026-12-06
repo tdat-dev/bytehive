@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.20.1] - 2026-12-06
+
+### Added
+
+- **Grok Bot-inspired Dark & Light Team Workspace.** Dual Sand Dark (default) and Sand Light themes with a top-bar toggle, symmetrically centered navigation tabs, room header island, and aligned 800px chat column.
+- **Rich chat composer.** Native multi-file attachment picker (up to 6 staged files with extension badges and sizes), live `@` mention autocomplete (including `@team` / `@all` floor-wide wake), `/` slash commands & skills menu (`/mission`, `/hire`, `/review`, `/plan`, `/fix`, `/research`, `/solo`, `/brain`, `/pin`, `/clear`), `Tools` response directives & host MCP tags, inline `Reply` quote banner on every message, live draft counters, and smart Send (`↑`) / Stop (`■`) CTA.
+
+### Fixed
+
+- **Full multi-agent CLI parity across Claude Code, Codex, Antigravity, OpenCode, and Cursor Agent.**
+  - Create each specialist's git worktree before running folder trust and writing per-agent Role Pack files, fixing Claude trust prompts and Antigravity/Cursor rules inside specialist worktrees.
+  - Forward `BYTEHIVE_COMPANY_ROOT` in Codex MCP `env_vars` so Codex agents post into isolated project chat rooms.
+  - Auto-sync global MCP configs (`agy`, `opencode`, `cursor-agent`) and apply non-interactive auto-approve flags (`--dangerously-skip-permissions`, `--auto`, `--yolo --approve-mcps --trust`), including on restored seats.
+  - Filter out VS Code's stub `copilot-shim` when probing installed CLIs.
+- **Smooth 60fps typing indicator.** Replaced stepped 700ms polling dots with GPUI's native vsync-synced `Animation::repeat_synced()` raised-cosine wave.
+- **Eliminated idle 100% CPU redraw loop** in `co_sync_theme` by applying `Theme::change` only when the mode actually changes.
+
 ## [0.20.0] - 2026-12-03
 
 ### Added
