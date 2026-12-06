@@ -29,8 +29,25 @@ pub const COMPACT_RECENT: usize = 6;
 pub const DELTA_COMPACT_THRESHOLD: usize = 8;
 /// Max consecutive autonomous agent-to-agent wakes before requiring Owner/CEO input.
 pub const MAX_AUTO_TURNS: u32 = 6;
+/// Hard cap on active pinned KeyPoints in `#team-hq`.
+pub const MAX_ACTIVE_PINS_HQ: usize = 3;
+/// Hard cap on active pinned KeyPoints in project, mission, channel, and DM rooms.
+pub const MAX_ACTIVE_PINS_ROOM: usize = 5;
+/// Maximum character length for a single-line pinned KeyPoint summary.
+pub const MAX_PIN_TEXT_CHARS: usize = 160;
 
 pub const HQ_ROOM: &str = "team-hq";
+
+/// Collapses newlines and excess whitespace into a single line and truncates cleanly
+/// at a UTF-8 char boundary with `…` when longer than `MAX_PIN_TEXT_CHARS`.
+pub fn normalize_pin_text(raw: &str) -> String {
+    let single: String = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    if single.chars().count() <= MAX_PIN_TEXT_CHARS {
+        return single;
+    }
+    let prefix: String = single.chars().take(MAX_PIN_TEXT_CHARS.saturating_sub(1)).collect();
+    format!("{}…", prefix.trim_end())
+}
 
 pub fn project_room_id(floor_id: &str) -> String {
     format!("proj-{floor_id}")
@@ -170,6 +187,38 @@ impl ChatRoom {
         self.key_points.iter().filter(|k| !k.resolved).collect()
     }
 
+    /// Maximum active pinned KeyPoints permitted in this room (`3` in `#team-hq`, `5` elsewhere).
+    pub fn max_active_pins(&self) -> usize {
+        if self.id == HQ_ROOM { MAX_ACTIVE_PINS_HQ } else { MAX_ACTIVE_PINS_ROOM }
+    }
+
+    /// Auto-resolves oldest active pins exceeding `keep`, returning how many were resolved.
+    fn evict_oldest_active_pins(&mut self, keep: usize) -> usize {
+        let active = self.key_points.iter().filter(|k| !k.resolved).count();
+        let excess = active.saturating_sub(keep);
+        if excess == 0 {
+            return 0;
+        }
+        let mut evicted = 0usize;
+        for kp in &mut self.key_points {
+            if !kp.resolved {
+                kp.resolved = true;
+                kp.resolved_by = Some("auto-cap".into());
+                evicted += 1;
+                if evicted == excess {
+                    break;
+                }
+            }
+        }
+        evicted
+    }
+
+    /// Enforces `max_active_pins()` by auto-resolving the oldest active pins exceeding the cap.
+    /// Returns how many pins were auto-resolved.
+    pub fn enforce_pin_cap(&mut self) -> usize {
+        self.evict_oldest_active_pins(self.max_active_pins())
+    }
+
     /// Appends a message to the room, optionally pinning a lossless KeyPoint.
     /// Returns `(seq, optional_pin_id)`.
     pub fn append(
@@ -222,13 +271,27 @@ impl ChatRoom {
     }
 
     /// Adds a lossless KeyPoint to the room ledger and returns its stable id (e.g. "D1").
+    ///
+    /// Normalizes newlines/whitespace to a single line clamped to `MAX_PIN_TEXT_CHARS`,
+    /// deduplicates against active pins (case-insensitive), and auto-resolves the oldest
+    /// active pin(s) when adding would exceed `max_active_pins()`.
     pub fn add_key_point(&mut self, kind: KeyPointKind, text: String, author: String, refs: Vec<String>, seq: u64) -> String {
+        let normalized = normalize_pin_text(&text);
+        let norm_lower = normalized.to_lowercase();
+        if let Some(existing) = self
+            .key_points
+            .iter()
+            .find(|k| !k.resolved && normalize_pin_text(&k.text).to_lowercase() == norm_lower)
+        {
+            return existing.id.clone();
+        }
+        self.evict_oldest_active_pins(self.max_active_pins().saturating_sub(1));
         let count = self.key_points.iter().filter(|k| k.kind == kind).count() + 1;
         let id = format!("{}{count}", kind.prefix());
         self.key_points.push(KeyPoint {
             id: id.clone(),
             kind,
-            text,
+            text: normalized,
             author,
             refs,
             seq,
@@ -342,8 +405,10 @@ impl ChatRoom {
             }
         }
 
+        let active_pins = self.active_key_points().len();
+        let pin_cap = self.max_active_pins();
         lines.push(format!(
-            "Reply concisely via room_post(room=\"{}\", text=..., notify=[...], pinKind=...) to avoid wasting tokens.",
+            "Reply concisely via room_post(room=\"{}\", text=..., notify=[...]). Pins ({active_pins}/{pin_cap}): only pin critical constraints/blockers (<=160 chars single line); clear finished pins with resolvePin/resolvePins.",
             self.id
         ));
 
@@ -495,7 +560,7 @@ pub fn persist_room_everywhere(root: &Path, company: &Company, room: &ChatRoom, 
     }
 }
 
-pub fn load_all_rooms(root: &Path) -> BTreeMap<String, ChatRoom> {
+fn load_rooms_from(root: &Path, persist_pruned: bool) -> BTreeMap<String, ChatRoom> {
     let mut out = BTreeMap::new();
     let Ok(entries) = fs::read_dir(rooms_dir(root)) else { return out };
     for e in entries.flatten() {
@@ -504,11 +569,18 @@ pub fn load_all_rooms(root: &Path) -> BTreeMap<String, ChatRoom> {
             continue;
         }
         let Ok(raw) = fs::read_to_string(&p) else { continue };
-        if let Ok(room) = serde_json::from_str::<ChatRoom>(raw.trim_start_matches('\u{feff}')) {
+        if let Ok(mut room) = serde_json::from_str::<ChatRoom>(raw.trim_start_matches('\u{feff}')) {
+            if room.enforce_pin_cap() > 0 && persist_pruned {
+                let _ = save_room(root, &room, None);
+            }
             out.insert(room.id.clone(), room);
         }
     }
     out
+}
+
+pub fn load_all_rooms(root: &Path) -> BTreeMap<String, ChatRoom> {
+    load_rooms_from(root, true)
 }
 
 /// Loads all persisted chat rooms for an isolated project root, merging any newer rooms
@@ -520,7 +592,8 @@ pub fn load_rooms_with_fallback(root: &Path, floor_dirs: &[String], floor_ids: &
 
     for dir in floor_dirs {
         let mirror = Path::new(dir).join(".bytehive");
-        for (id, room) in load_all_rooms(&mirror) {
+        for (id, mut room) in load_all_rooms(&mirror) {
+            room.enforce_pin_cap();
             let take = match out.get(&id) {
                 None => true,
                 Some(cur) => room.latest_seq() > cur.latest_seq() || room.messages.len() > cur.messages.len(),
@@ -538,13 +611,20 @@ pub fn load_rooms_with_fallback(root: &Path, floor_dirs: &[String], floor_ids: &
         && projects_dir.file_name().and_then(|s| s.to_str()) == Some("projects")
         && let Some(legacy_base) = projects_dir.parent()
     {
-        for (id, room) in load_all_rooms(legacy_base) {
+        for (id, mut room) in load_rooms_from(legacy_base, false) {
             let matches_project = id == HQ_ROOM
                 || room.floor_id.as_deref().is_some_and(|fid| floor_ids.iter().any(|x| x == fid));
             if matches_project && !room.messages.is_empty() {
+                room.enforce_pin_cap();
                 out.insert(id.clone(), room);
                 dirty.push(id);
             }
+        }
+    }
+
+    for (id, room) in &mut out {
+        if room.enforce_pin_cap() > 0 && !dirty.contains(id) {
+            dirty.push(id.clone());
         }
     }
 

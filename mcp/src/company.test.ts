@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { claimsCards, companyRoot, floorDir, formatRoomPostReply, hireStaffAsFounder, listRolesSummary, planAsFounder, queueRequest, readCompany, readRoles, readRoomDelta, sendAsMember, statusFor } from "./company.js";
+import { claimsCards, companyRoot, floorDir, formatRoomPostReply, hireStaffAsFounder, listRolesSummary, maxActivePinsForRoom, normalizePinText, planAsFounder, postRoomMessage, queueRequest, readCompany, readRoles, readRoomDelta, sendAsMember, statusFor } from "./company.js";
 import { listKanbanTasks, validateTaskCreate, validateTaskTransition } from "./kanban.js";
 
 describe("companyRoot", () => {
@@ -277,6 +277,62 @@ describe("room_post silent multi-pin resolve & custom ch-* channels", () => {
     expect(formatRoomPostReply("team-hq", undefined)).toBe("posted to #team-hq; waking any @mentioned teammates");
     expect(formatRoomPostReply("team-hq", [])).toBe("posted silently to #team-hq (0 extra wake tokens)");
     expect(formatRoomPostReply("ch-design", ["Nam", "An"])).toBe("posted to #ch-design; waking Nam, An with unread delta");
+  });
+  it("normalizes pinText to <=160 single-line chars and appends pin cap reminders without dropping messages", () => {
+    expect(maxActivePinsForRoom("team-hq")).toBe(3);
+    expect(maxActivePinsForRoom("proj-a")).toBe(5);
+    expect(maxActivePinsForRoom("ch-ops")).toBe(5);
+
+    const exact = "Đ".repeat(160);
+    expect(normalizePinText(exact)).toBe(exact);
+    const longVn = `  Quy tắc:\r\n\t${"Không spam pin trong nhóm chat và luôn dọn pin cũ khi hoàn tất công việc. ".repeat(4)}`;
+    const clamped = normalizePinText(longVn);
+    expect(clamped).not.toMatch(/[\r\n\t]/);
+    expect(clamped.endsWith("…")).toBe(true);
+    expect(Array.from(clamped).length).toBeLessThanOrEqual(160);
+
+    // Seed #team-hq with 2 active pins (1 resolved) so adding 1 reaches 3/3 cap.
+    const roomsDir = path.join(root, "rooms");
+    fs.mkdirSync(roomsDir, { recursive: true });
+    const seedRoom = (id: string, activeCount: number) => {
+      const keyPoints = Array.from({ length: activeCount }, (_, i) => ({
+        id: `C${i + 1}`,
+        kind: "constraint",
+        text: `Active constraint ${i + 1}`,
+        author: "CEO",
+        seq: i + 1,
+        resolved: false,
+      }));
+      keyPoints.push({ id: "Q1", kind: "question", text: "Old resolved", author: "CEO", seq: 99, resolved: true });
+      fs.writeFileSync(path.join(roomsDir, `${id}.json`), JSON.stringify({ id, title: `#${id}`, nextSeq: 10, messages: [], keyPoints, cursors: {} }));
+    };
+
+    // 1 active pin in #team-hq -> adding 1 hits 2/3 (near cap reminder) and queues clamped pinText.
+    seedRoom("team-hq", 1);
+    const nearReply = postRoomMessage(root, "d1", { room: "team-hq", text: "Heads up", notify: [], pinKind: "constraint", pinText: longVn }, 100);
+    expect(nearReply).toContain("posted silently to #team-hq");
+    expect(nearReply).toContain("pin cap 2/3");
+    expect(lines()[0]).toMatchObject({ type: "room-post", room: "team-hq", pinKind: "constraint", pinText: clamped });
+
+    // 3 active pins in #team-hq -> adding 1 warns auto-evict (3/3 exceeded) AND still queues the message cleanly.
+    seedRoom("team-hq", 3);
+    const overReply = postRoomMessage(root, "d1", { room: "team-hq", text: "Blocker found", notify: ["Founder"], pinKind: "question" }, 101);
+    expect(overReply).toContain("waking Founder");
+    expect(overReply).toContain("pin cap 3/3 exceeded");
+    expect(lines()[1]).toMatchObject({ type: "room-post", room: "team-hq", text: "Blocker found", pinKind: "question", pinText: "Blocker found" });
+
+    // Resolving an old pin in the same call frees a slot (3 -> 2 + 1 = 3/3 reached, not exceeded).
+    const swapReply = postRoomMessage(root, "d1", { room: "team-hq", text: "Replacing C1", notify: [], pinKind: "decision", pinText: "New rule", resolvePin: "C1" }, 102);
+    expect(swapReply).toContain("pin cap 3/3 reached");
+    expect(swapReply).not.toContain("exceeded");
+
+    // Non-HQ room (cap=5): 2 active -> adding 1 stays well under cap (no noisy reminder); 4 active -> 5/5 reached.
+    seedRoom("proj-a", 2);
+    const quietReply = postRoomMessage(root, "d1", { room: "proj-a", text: "Spec", notify: [], pinKind: "constraint", pinText: "Keep <400 LOC" }, 103);
+    expect(quietReply).toBe("posted silently to #proj-a (0 extra wake tokens)");
+    seedRoom("proj-a", 4);
+    const fullProjReply = postRoomMessage(root, "d1", { room: "proj-a", text: "Spec 5", notify: [], pinKind: "constraint", pinText: "Fifth rule" }, 104);
+    expect(fullProjReply).toContain("pin cap 5/5 reached");
   });
 });
 

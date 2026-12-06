@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 
 use chrono::{Local, TimeZone};
 
-use crate::company::chat::{ChatMessage, ChatRoom, KeyPoint, KeyPointKind, mission_room_id, project_room_id};
+use crate::company::chat::{ChatMessage, ChatRoom, KeyPoint, KeyPointKind, mission_room_id, normalize_pin_text, project_room_id};
 use crate::company::mission::MissionState;
 use crate::company::types::FOUNDER_ID;
 
@@ -128,49 +128,53 @@ impl Inbox {
         if active.is_empty() || self.company.pins_hidden {
             return None;
         }
-        let mut items = div().flex().flex_col().gap(px(5.0));
+        let cap = r.max_active_pins();
+        let mut items = div().flex().flex_col().gap(px(3.0)).max_h(px(150.0)).overflow_hidden();
         for kp in &active {
             let tone = pin_tone(kp.kind);
             let rid = room_id.to_string();
             let kpid = kp.id.clone();
+            let single_line = normalize_pin_text(&kp.text);
             items = items.child(
                 div()
+                    .h(px(26.0))
+                    .overflow_hidden()
                     .flex()
                     .items_center()
                     .justify_between()
-                    .gap(px(8.0))
-                    .px(px(8.0))
-                    .py(px(5.0))
-                    .rounded(px(8.0))
+                    .gap(px(6.0))
+                    .px(px(7.0))
+                    .rounded(px(7.0))
                     .bg(c(panel()))
                     .shadow(vec![ring(c(tone).opacity(0.32))])
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
+                            .overflow_hidden()
                             .flex()
                             .items_center()
                             .gap(px(6.0))
                             .child(
                                 div()
                                     .flex_none()
-                                    .px(px(6.0))
+                                    .px(px(5.0))
                                     .py(px(1.0))
                                     .rounded_full()
                                     .bg(c(tone).opacity(0.18))
                                     .child(text(META, tone).font_weight(FontWeight::SEMIBOLD).child(kp.id.clone())),
                             )
-                            .child(text(META, ink()).truncate().child(kp.text.clone()))
-                            .child(text(META, ink3()).flex_none().child(format!("by {}", kp.author))),
+                            .child(text(META, ink()).flex_1().min_w_0().whitespace_nowrap().truncate().child(single_line))
+                            .child(text(META, ink3()).flex_none().whitespace_nowrap().child(format!("by {}", kp.author))),
                     )
                     .child(
                         div()
                             .id(SharedString::from(format!("co-kp-res-{rid}-{kpid}")))
                             .flex_none()
                             .cursor_pointer()
-                            .px(px(7.0))
-                            .py(px(2.0))
-                            .rounded(px(6.0))
+                            .px(px(6.0))
+                            .py(px(1.0))
+                            .rounded(px(5.0))
                             .bg(white_at(0.06))
                             .hover(|h| h.bg(white_at(0.12)))
                             .tooltip(tip("Mark resolved (removes from active digest)"))
@@ -184,19 +188,19 @@ impl Inbox {
             div()
                 .flex_none()
                 .px(px(S4))
-                .py(px(8.0))
+                .py(px(6.0))
                 .border_b_1()
                 .border_color(line())
                 .bg(c(chrome()))
                 .flex()
                 .flex_col()
-                .gap(px(6.0))
+                .gap(px(4.0))
                 .child(
                     div()
                         .flex()
                         .items_center()
                         .justify_between()
-                        .child(text(META, honey()).font_weight(FontWeight::SEMIBOLD).child(format!("PINNED KEY POINTS ({}) · Preserved across compactions", active.len())))
+                        .child(text(META, honey()).font_weight(FontWeight::SEMIBOLD).child(format!("PINNED KEY POINTS ({}/{cap})", active.len())))
                         .child(
                             div()
                                 .flex()

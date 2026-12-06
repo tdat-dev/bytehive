@@ -359,3 +359,78 @@ fn role_pack_factory_rejects_stubs_and_upgrades_existing_role_without_duplicatin
     assert_eq!(after.model, None, "incompatible gpt-5.4 cleared to None so it inherits role sonnet");
     assert_eq!(after.effort.as_deref(), Some("high"), "compatible effort preserved");
 }
+
+#[test]
+fn engine_room_post_enforces_pin_caps_normalizes_text_dedups_and_updates_delta_footer() {
+    let (_proj, dir, mut t) = isolated_t();
+    let fid = t.e.view().company.unwrap().floors[0].id.clone();
+    let dev_id = t.e.hire_specialist(&mut t.host, "developer", "agy", Some(&fid)).unwrap();
+    let dev_name = t.e.view().company.unwrap().people.iter().find(|p| p.id == dev_id).unwrap().name.clone();
+    let now = t.host.now;
+    t.host.add_seat(&dev_id, &dev_name, &dir, SeatView { running: true, at_prompt: true, spawned_at: Some(now - 60_000), ..SeatView::default() });
+    t.host.typed.clear();
+
+    // 1. Posting 5 pins to #team-hq caps active pins at 3 (auto-resolving oldest 2 with "auto-cap").
+    for i in 1..=5u64 {
+        t.request(serde_json::json!({
+            "type": "room-post",
+            "ts": 100 + i,
+            "from": "founder",
+            "room": HQ_ROOM,
+            "text": format!("Update #{i}"),
+            "notify": [],
+            "pinKind": "constraint",
+            "pinText": format!("HQ constraint #{i}")
+        }));
+    }
+    let hq = t.e.view().rooms.get(HQ_ROOM).unwrap().clone();
+    let active_hq: Vec<&str> = hq.active_key_points().iter().map(|k| k.id.as_str()).collect();
+    assert_eq!(active_hq, vec!["C3", "C4", "C5"]);
+    assert_eq!(hq.key_points[0].resolved_by.as_deref(), Some("auto-cap"));
+    assert_eq!(hq.key_points[1].resolved_by.as_deref(), Some("auto-cap"));
+
+    // 2. Duplicate pin (case/whitespace variation) deduplicates without evicting C3,
+    //    and waking a specialist delivers the updated delta footer (Pins 3/3, no pinKind=... nudge).
+    t.host.typed.clear();
+    t.request(serde_json::json!({
+        "type": "room-post",
+        "ts": 200,
+        "from": "founder",
+        "room": HQ_ROOM,
+        "text": format!("@{dev_name} confirm constraint"),
+        "notify": [dev_name],
+        "pinKind": "constraint",
+        "pinText": "  hq   constraint\n#4 "
+    }));
+    let hq2 = t.e.view().rooms.get(HQ_ROOM).unwrap().clone();
+    assert_eq!(hq2.active_key_points().iter().map(|k| k.id.as_str()).collect::<Vec<_>>(), vec!["C3", "C4", "C5"]);
+    assert_eq!(t.host.typed.len(), 1);
+    let delivered = &t.host.typed[0].1;
+    assert!(delivered.contains("Pins (3/3)"), "delta footer must report live HQ pin count/cap: {delivered}");
+    assert!(delivered.contains("resolvePin/resolvePins"));
+    assert!(!delivered.contains("pinKind=..."));
+
+    // 3. Project room allows 5 active pins and clamps multiline Vietnamese pinText to <=160 chars.
+    let proj_room = format!("proj-{fid}");
+    let long_vn = format!("Chốt kiến trúc:\n{}", "Giữ module gọn nhẹ, không tạo file khổng lồ, ưu tiên kiểm thử tự động. ".repeat(4));
+    for i in 1..=6u64 {
+        let ptext = if i == 6 { long_vn.clone() } else { format!("Project rule #{i}") };
+        t.request(serde_json::json!({
+            "type": "room-post",
+            "ts": 300 + i,
+            "from": dev_id,
+            "room": proj_room,
+            "text": format!("msg {i}"),
+            "notify": [],
+            "pinKind": "decision",
+            "pinText": ptext
+        }));
+    }
+    let proj = t.e.view().rooms.get(&proj_room).unwrap().clone();
+    let active_proj: Vec<&str> = proj.active_key_points().iter().map(|k| k.id.as_str()).collect();
+    assert_eq!(active_proj, vec!["D2", "D3", "D4", "D5", "D6"]);
+    let d6 = proj.active_key_points().into_iter().find(|k| k.id == "D6").unwrap();
+    assert!(!d6.text.contains('\n'));
+    assert!(d6.text.ends_with('…'));
+    assert!(d6.text.chars().count() <= super::super::chat::MAX_PIN_TEXT_CHARS);
+}

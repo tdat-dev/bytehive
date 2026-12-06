@@ -237,3 +237,163 @@ fn room_post_serde_accepts_resolve_pins_alias_and_distinguishes_notify() {
         other => panic!("unexpected variant: {other:?}"),
     }
 }
+
+#[test]
+fn pin_cap_fifo_auto_eviction_hq_vs_other_rooms() {
+    let mut hq = ChatRoom::new(HQ_ROOM, "#team-hq", None);
+    assert_eq!(hq.max_active_pins(), MAX_ACTIVE_PINS_HQ);
+    assert_eq!(hq.max_active_pins(), 3);
+
+    for i in 1..=5u64 {
+        hq.append(
+            i,
+            "founder",
+            "CEO",
+            "founder",
+            "decision",
+            format!("msg {i}"),
+            vec![],
+            None,
+            Some((KeyPointKind::Decision, format!("Constraint #{i}"))),
+        );
+    }
+    let active_hq: Vec<&str> = hq.active_key_points().iter().map(|k| k.id.as_str()).collect();
+    assert_eq!(active_hq, vec!["D3", "D4", "D5"], "#team-hq must keep only the 3 newest active pins");
+    for old_id in ["D1", "D2"] {
+        let old = hq.key_points.iter().find(|k| k.id == old_id).unwrap();
+        assert!(old.resolved);
+        assert_eq!(old.resolved_by.as_deref(), Some("auto-cap"));
+    }
+
+    let mut proj = ChatRoom::new("proj-app", "#app", Some("app".into()));
+    assert_eq!(proj.max_active_pins(), MAX_ACTIVE_PINS_ROOM);
+    assert_eq!(proj.max_active_pins(), 5);
+    for i in 1..=7u64 {
+        proj.append(
+            i,
+            "p-ana",
+            "Ana",
+            "developer",
+            "decision",
+            format!("rule {i}"),
+            vec![],
+            None,
+            Some((KeyPointKind::Constraint, format!("Room rule #{i}"))),
+        );
+    }
+    let active_proj: Vec<&str> = proj.active_key_points().iter().map(|k| k.id.as_str()).collect();
+    assert_eq!(active_proj, vec!["C3", "C4", "C5", "C6", "C7"]);
+    assert_eq!(proj.key_points[0].resolved_by.as_deref(), Some("auto-cap"));
+    assert_eq!(proj.key_points[1].resolved_by.as_deref(), Some("auto-cap"));
+}
+
+#[test]
+fn pin_text_collapses_single_line_and_truncates_utf8_vietnamese_at_160_chars() {
+    let exact: String = "Đ".repeat(MAX_PIN_TEXT_CHARS);
+    assert_eq!(normalize_pin_text(&exact), exact);
+
+    let multiline_vn = format!(
+        "  Quy tắc quan trọng:\r\n\tKhông spam pin trong phòng chat chung.\n  {}  ",
+        "Đảm bảo hiệu năng tối ưu và giữ giao diện gọn gàng sạch sẽ cho người dùng Việt Nam. ".repeat(3)
+    );
+    let clamped = normalize_pin_text(&multiline_vn);
+    assert!(!clamped.contains('\n') && !clamped.contains('\r') && !clamped.contains('\t'));
+    assert!(!clamped.contains("  "));
+    assert!(clamped.ends_with('…'));
+    assert!(clamped.chars().count() <= MAX_PIN_TEXT_CHARS);
+    assert!(clamped.starts_with("Quy tắc quan trọng: Không spam pin"));
+
+    let mut room = ChatRoom::new(HQ_ROOM, "#team-hq", None);
+    let (_, pid) = room.append(1, "founder", "CEO", "founder", "decision", "body", vec![], None, Some((KeyPointKind::Constraint, multiline_vn)));
+    assert_eq!(pid.as_deref(), Some("C1"));
+    assert_eq!(room.key_points[0].text, clamped);
+}
+
+#[test]
+fn duplicate_active_pin_deduplicates_without_evicting_at_cap() {
+    let mut hq = ChatRoom::new(HQ_ROOM, "#team-hq", None);
+    let p1 = hq.add_key_point(KeyPointKind::Constraint, "Keep files under 400 LOC".into(), "CEO".into(), vec![], 1);
+    let p2 = hq.add_key_point(KeyPointKind::Decision, "Use UTF-8 without BOM".into(), "Nam".into(), vec![], 2);
+    let p3 = hq.add_key_point(KeyPointKind::Question, "Ship on feat/team-agents?".into(), "An".into(), vec![], 3);
+    assert_eq!((p1.as_str(), p2.as_str(), p3.as_str()), ("C1", "D1", "Q1"));
+
+    // Duplicate (different case & whitespace/newlines) returns existing ID and must NOT evict C1.
+    let dup = hq.add_key_point(KeyPointKind::Decision, "  use   utf-8\nwithout BOM  ".into(), "CEO".into(), vec![], 4);
+    assert_eq!(dup, "D1");
+    assert_eq!(hq.active_key_points().len(), 3);
+    assert!(!hq.key_points[0].resolved, "duplicate pin must not evict oldest active pin");
+
+    // Once a pin is resolved, the same text may be pinned fresh again.
+    assert!(hq.resolve_key_point("D1", "CEO"));
+    let fresh = hq.add_key_point(KeyPointKind::Decision, "Use UTF-8 without BOM".into(), "CEO".into(), vec![], 5);
+    assert_eq!(fresh, "D2");
+    assert_eq!(hq.active_key_points().len(), 3);
+}
+
+#[test]
+fn load_all_rooms_and_fallback_prune_bloated_pins_and_delta_footer_enforces_discipline() {
+    let base = tempfile::tempdir().unwrap();
+    let project_dir = base.path().join("proj");
+    fs::create_dir_all(&project_dir).unwrap();
+    let root = base.path().join("company");
+    fs::create_dir_all(&root).unwrap();
+
+    // Seed bloated HQ room (6 active pins) directly on disk, bypassing add_key_point.
+    let mut bloated = ChatRoom::new(HQ_ROOM, "#team-hq", None);
+    for i in 1..=6u64 {
+        bloated.key_points.push(KeyPoint {
+            id: format!("D{i}"),
+            kind: KeyPointKind::Decision,
+            text: format!("Bloated decision #{i}"),
+            author: "CEO".into(),
+            refs: vec![],
+            seq: i,
+            resolved: false,
+            resolved_by: None,
+        });
+    }
+    bloated.append(7, "owner", "You", "owner", "owner", "Clean up pins", vec![], None, None);
+    save_room(&root, &bloated, None).unwrap();
+
+    // load_all_rooms prunes bloated pins to HQ cap (3) and persists cleaned JSON.
+    let loaded = load_all_rooms(&root);
+    let hq = loaded.get(HQ_ROOM).unwrap();
+    let active_ids: Vec<&str> = hq.active_key_points().iter().map(|k| k.id.as_str()).collect();
+    assert_eq!(active_ids, vec!["D4", "D5", "D6"]);
+    for old_id in ["D1", "D2", "D3"] {
+        let kp = hq.key_points.iter().find(|k| k.id == old_id).unwrap();
+        assert!(kp.resolved && kp.resolved_by.as_deref() == Some("auto-cap"));
+    }
+
+    // Seed bloated non-HQ room (7 active pins) in project mirror and load via load_rooms_with_fallback.
+    let mut bloated_proj = ChatRoom::new("proj-app", "#app", Some("app".into()));
+    for i in 1..=7u64 {
+        bloated_proj.key_points.push(KeyPoint {
+            id: format!("C{i}"),
+            kind: KeyPointKind::Constraint,
+            text: format!("Spec #{i}"),
+            author: "Nam".into(),
+            refs: vec![],
+            seq: i,
+            resolved: false,
+            resolved_by: None,
+        });
+    }
+    bloated_proj.append(8, "owner", "You", "owner", "owner", "Status?", vec![], None, None);
+    save_room(&project_dir.join(".bytehive"), &bloated_proj, None).unwrap();
+
+    let mut via_fallback = load_rooms_with_fallback(&root, &[project_dir.to_string_lossy().to_string()], &["app".into()]);
+    let proj = via_fallback.get_mut("proj-app").unwrap();
+    let proj_ids: Vec<&str> = proj.active_key_points().iter().map(|k| k.id.as_str()).collect();
+    assert_eq!(proj_ids, vec!["C3", "C4", "C5", "C6", "C7"]);
+
+    // Verify updated delta footer shows live pin usage, mentions resolvePin/resolvePins, and stops nudging pinKind=...
+    let delta = proj.take_delta_for("p-ana", Some("app")).unwrap();
+    assert!(delta.contains("Pins (5/5)"), "footer must show live pin count/cap: {delta}");
+    assert!(delta.contains("resolvePin/resolvePins"), "footer must remind clearing finished pins: {delta}");
+    assert!(!delta.contains("pinKind=..."), "footer must no longer nudge routine pinKind usage: {delta}");
+
+    // Verify harness laws contain strict PIN DISCIPLINE rules.
+    assert!(crate::company::laws::COMPANY_COMMON.contains("PIN DISCIPLINE"));
+    assert!(crate::company::laws::COMPANY_COMMON.contains("resolvePins"));
+}

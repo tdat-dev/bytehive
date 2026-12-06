@@ -126,6 +126,7 @@ impl Engine {
             room.auto_turns = 0;
             room.paused_loop = false;
             room.append(ts, "owner", "You", "owner", kind, clean, mentions, None, pin);
+            room.enforce_pin_cap();
             for tid in &targets {
                 if let Some(delta) = room.take_delta_for(tid, proj_tag.as_deref()) {
                     effects.push(Effect::Deliver { person_id: tid.clone(), text: delta });
@@ -303,6 +304,7 @@ impl Engine {
                 artifact.clone(),
                 parsed_pin,
             );
+            r.enforce_pin_cap();
             if let Some(act) = host.seat_activity(&sender.id)
                 && let Some(last) = r.messages.last_mut()
             {

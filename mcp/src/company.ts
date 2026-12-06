@@ -10,6 +10,17 @@ import type { Company, CompanyRequest, Job, JobPlan, RoleDef } from "../../src/c
 import { appendLine } from "./fleet.js";
 import { registerKanbanTools } from "./kanban.js";
 import { evaluateRoleQuality, validateRolePackDraft } from "./role_factory.js";
+import { normalizePinText, pinCapReminder, safeRoomFile } from "./room_pins.js";
+
+export {
+  MAX_ACTIVE_PINS_HQ,
+  MAX_ACTIVE_PINS_ROOM,
+  MAX_PIN_TEXT_CHARS,
+  maxActivePinsForRoom,
+  normalizePinText,
+  pinCapReminder,
+  readActivePins,
+} from "./room_pins.js";
 
 export const companyRoot = (home = os.homedir()) => process.env.BYTEHIVE_COMPANY_ROOT?.trim() || path.join(home, ".bytehive", "company");
 
@@ -303,8 +314,6 @@ interface RoomFile {
   cursors?: Record<string, number>;
 }
 
-const safeRoomFile = (id: string) => id.replace(/[^a-zA-Z0-9_-]/g, "_") || "team-hq";
-
 function readCursorMap(root: string, personId: string): Record<string, number> {
   const file = path.join(root, "rooms", "cursors", `${safeRoomFile(personId)}.json`);
   try {
@@ -474,41 +483,18 @@ export function registerCompanyTools(server: McpServer, personId: string, root =
   }));
 
   server.registerTool("room_post", {
-    description: "Post a concise message to a shared team group chat room (`team-hq`, `proj-<floor>`, `ch-<slug>`, `mission-<job>`, or `dm-<person>`). Zero-broadcast by default: pass `notify: []` for silent FYI (0 wake tokens even if prose mentions `@Name`), omit `notify` to wake prose `@mentions`, or pass `notify: [...]` to wake strictly named teammates. Use `pinKind` + `pinText` only for durable decisions/constraints/specs. Pass `resolvePin`/`resolvePins` (with optional empty `text`) to silently clear resolved pins.",
+    description: "Post a concise message to a shared team group chat room (`team-hq`, `proj-<floor>`, `ch-<slug>`, `mission-<job>`, or `dm-<person>`). Zero-broadcast by default: pass `notify: []` for silent FYI (0 wake tokens even if prose mentions `@Name`), omit `notify` to wake prose `@mentions`, or pass `notify: [...]` to wake strictly named teammates. PIN DISCIPLINE: hard cap 3 active pins in #team-hq (5 in other rooms), <=160 chars single line; ONLY pin critical active constraints or unresolved blockers — never spam pins for routine updates or handoffs. Pass `resolvePin`/`resolvePins` (with optional empty `text`) to silently clear finished pins.",
     inputSchema: {
       room: z.string().default("team-hq").describe("Room id: team-hq, proj-<floor>, ch-<slug>, mission-<job>, or dm-<person>"),
       text: z.string().optional().default("").describe("Concise message for the room (may be omitted when only resolving pins)"),
       notify: z.array(z.string()).optional().describe("Specific teammate names/roles to wake ([] = silent FYI, omitted = prose @mentions)"),
-      pinKind: z.enum(["decision", "constraint", "artifact", "question"]).optional().describe("Pin this point to the lossless room ledger"),
-      pinText: z.string().optional().describe("Short lossless summary for the pin (defaults to text)"),
+      pinKind: z.enum(["decision", "constraint", "artifact", "question"]).optional().describe("RARE — hard cap 3 active pins in #team-hq (5 in other rooms; overflow auto-evicts oldest). Only pin critical constraints/blockers, never routine updates/handoffs."),
+      pinText: z.string().optional().describe("Single-line pin summary (<=160 chars; newlines collapsed and clamped automatically; defaults to text)"),
       resolvePin: z.string().optional().describe("Single pin id to mark resolved (e.g. Q1)"),
       resolvePins: z.array(z.string()).optional().describe("Multiple pin ids to mark resolved in one call (e.g. ['A1', 'Q1'])"),
       artifact: z.string().optional().describe("Optional related file path"),
     },
-  }, async ({ room, text, notify, pinKind, pinText, resolvePin, resolvePins, artifact }) => reply(() => {
-    company(root);
-    const trimmed = (text ?? "").trim();
-    const resolvedList = [...(resolvePin ? [resolvePin] : []), ...(resolvePins ?? [])].map((s) => s.trim()).filter(Boolean);
-    if (!trimmed && resolvedList.length === 0) throw new Error("text must not be empty");
-    const targetRoom = room.trim() || "team-hq";
-    queueRequest(root, {
-      type: "room-post",
-      ts: Date.now(),
-      from: personId,
-      room: targetRoom,
-      text: trimmed,
-      ...(trimmed ? (notify !== undefined ? { notify } : {}) : { notify: [] }),
-      pinKind: trimmed ? pinKind : undefined,
-      pinText: trimmed ? pinText : undefined,
-      resolvePin,
-      resolvePins: resolvePins ?? [],
-      artifact: trimmed ? artifact : undefined,
-    });
-    if (!trimmed) {
-      return `resolved ${resolvedList.join(", ")} silently in #${targetRoom}`;
-    }
-    return formatRoomPostReply(targetRoom, notify);
-  }));
+  }, async (args) => reply(() => postRoomMessage(root, personId, args)));
 
   server.registerTool("room_read", {
     description: "Read a shared team chat room without reloading old context. Default `delta` mode returns only unread messages since your cursor (or lossless pinned key points + last 6 messages on cold start) and advances your cursor.",
@@ -547,12 +533,53 @@ export function registerCompanyTools(server: McpServer, personId: string, root =
   registerKanbanTools(server, personId, root, () => company(root), (req) => queueRequest(root, req), reply);
 }
 
-export function formatRoomPostReply(targetRoom: string, notify: string[] | undefined): string {
-  if (notify === undefined) {
-    return `posted to #${targetRoom}; waking any @mentioned teammates`;
+export interface RoomPostArgs {
+  room?: string;
+  text?: string;
+  notify?: string[];
+  pinKind?: "decision" | "constraint" | "artifact" | "question";
+  pinText?: string;
+  resolvePin?: string;
+  resolvePins?: string[];
+  artifact?: string;
+}
+
+export function postRoomMessage(root: string, personId: string, args: RoomPostArgs, now = Date.now()): string {
+  company(root);
+  const trimmed = (args.text ?? "").trim();
+  const resolvedList = [...(args.resolvePin ? [args.resolvePin] : []), ...(args.resolvePins ?? [])]
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (!trimmed && resolvedList.length === 0) throw new Error("text must not be empty");
+  const targetRoom = (args.room ?? "").trim() || "team-hq";
+  const effectivePinKind = trimmed ? args.pinKind : undefined;
+  const cleanPinText = effectivePinKind ? normalizePinText((args.pinText ?? "").trim() || trimmed) : undefined;
+  const pinNote = effectivePinKind && cleanPinText ? pinCapReminder(root, targetRoom, cleanPinText, resolvedList) : undefined;
+
+  queueRequest(root, {
+    type: "room-post",
+    ts: now,
+    from: personId,
+    room: targetRoom,
+    text: trimmed,
+    ...(trimmed ? (args.notify !== undefined ? { notify: args.notify } : {}) : { notify: [] }),
+    pinKind: effectivePinKind,
+    pinText: cleanPinText,
+    resolvePin: args.resolvePin,
+    resolvePins: args.resolvePins ?? [],
+    artifact: trimmed ? args.artifact : undefined,
+  });
+  if (!trimmed) {
+    return `resolved ${resolvedList.join(", ")} silently in #${targetRoom}`;
   }
-  if (notify.length === 0) {
-    return `posted silently to #${targetRoom} (0 extra wake tokens)`;
-  }
-  return `posted to #${targetRoom}; waking ${notify.join(", ")} with unread delta`;
+  return formatRoomPostReply(targetRoom, args.notify, pinNote);
+}
+
+export function formatRoomPostReply(targetRoom: string, notify: string[] | undefined, pinNote?: string): string {
+  const base = notify === undefined
+    ? `posted to #${targetRoom}; waking any @mentioned teammates`
+    : notify.length === 0
+      ? `posted silently to #${targetRoom} (0 extra wake tokens)`
+      : `posted to #${targetRoom}; waking ${notify.join(", ")} with unread delta`;
+  return pinNote ? `${base} [${pinNote}]` : base;
 }
