@@ -1001,31 +1001,41 @@ impl Inbox {
         cx.notify();
     }
 
-    /// Stops any currently running agent seat for the active room (used by the Stop button in the composer).
+    /// Stops any currently running agent seat whose active turn belongs strictly to the current room.
     pub(super) fn co_stop_active_agent(&mut self, cx: &mut Context<Self>) {
-        let targets: Vec<usize> = match &self.company.center {
-            CenterView::Solo(idx) if *idx < self.fleet.seats.len() => vec![*idx],
-            CenterView::Agent(pid) => self.co_seat(pid).into_iter().collect(),
-            CenterView::Channel(cid) => {
-                let members: Vec<String> = self
-                    .co_active_engine()
-                    .and_then(|e| e.view().channels.into_iter().find(|c| &c.id == cid).map(|c| c.members))
-                    .unwrap_or_default();
-                let mut seats: Vec<usize> = members
-                    .iter()
-                    .filter_map(|pid| self.co_seat(pid))
-                    .filter(|&i| self.fleet.seats.get(i).is_some_and(|s| s.state(cx) == crate::inbox::State::Working))
-                    .collect();
-                if seats.is_empty() {
-                    seats = members.iter().filter_map(|pid| self.co_seat(pid)).take(1).collect();
-                }
-                seats
+        if let CenterView::Solo(idx) = self.company.center {
+            if idx < self.fleet.seats.len() {
+                self.fleet.stop(idx);
+                self.toast("Stopped active agent turn.", cx);
+                cx.notify();
             }
-            _ => self.co_seat(FOUNDER_ID).into_iter().collect(),
-        };
+            return;
+        }
+        let Some(rid) = self.co_current_room_id() else { return };
+        let person_ids: Vec<String> = self
+            .co_active_engine()
+            .map(|e| {
+                let view = e.view();
+                let ch_members = match &self.company.center {
+                    CenterView::Channel(cid) => view.channels.iter().find(|c| &c.id == cid).map(|c| c.members.as_slice()),
+                    _ => None,
+                };
+                stop_targets_for_room(&view.active_rooms, &rid, ch_members)
+            })
+            .unwrap_or_default();
+        let targets: Vec<usize> = person_ids.iter().filter_map(|pid| self.co_seat(pid)).collect();
         if !targets.is_empty() {
             for idx in targets {
                 self.fleet.stop(idx);
+            }
+            let to_clear = person_ids.clone();
+            let _ = self.co_engine(cx, |e, _| {
+                for pid in &to_clear {
+                    e.clear_active_room(pid);
+                }
+            });
+            for pid in &person_ids {
+                self.company.activity_tracker.borrow_mut().clear_idle(pid);
             }
             self.toast("Stopped active agent turn.", cx);
             cx.notify();
@@ -1597,9 +1607,26 @@ impl Inbox {
     }
 }
 
+/// Returns person IDs whose currently active turn belongs strictly to `room_id`.
+/// For custom `ch-*` channels, `allowed_members` further scopes stops to channel members.
+pub(super) fn stop_targets_for_room(
+    active_rooms: &std::collections::BTreeMap<String, String>,
+    room_id: &str,
+    allowed_members: Option<&[String]>,
+) -> Vec<String> {
+    active_rooms
+        .iter()
+        .filter(|(pid, rid)| {
+            rid.as_str() == room_id && allowed_members.is_none_or(|m| m.iter().any(|id| id == *pid))
+        })
+        .map(|(pid, _)| pid.clone())
+        .collect()
+}
+
 #[cfg(test)]
 mod composer_tests {
-    use super::{ReplyTarget, StagedAttachment, compose_outgoing_payload, extract_trigger_query, format_file_size};
+    use super::{ReplyTarget, StagedAttachment, compose_outgoing_payload, extract_trigger_query, format_file_size, stop_targets_for_room};
+    use std::collections::BTreeMap;
 
     #[test]
     fn trigger_query_parses_at_mentions_and_slash_commands() {
@@ -1639,5 +1666,26 @@ mod composer_tests {
         assert_eq!(format_file_size(512), "512 B");
         assert_eq!(format_file_size(2048), "2 KB");
         assert_eq!(format_file_size(1_572_864), "1.5 MB");
+    }
+
+    #[test]
+    fn stop_targets_for_room_isolates_active_room_across_hq_dm_and_channels() {
+        let active = BTreeMap::from([
+            ("founder".to_string(), "dm-founder".to_string()),
+            ("p-nam".to_string(), "team-hq".to_string()),
+            ("p-an".to_string(), "ch-eng".to_string()),
+        ]);
+
+        // Stopping in #team-hq stops ONLY Nam, NEVER CEO's private dm-founder turn.
+        assert_eq!(stop_targets_for_room(&active, "team-hq", None), vec!["p-nam".to_string()]);
+        // Stopping in dm-founder stops ONLY CEO.
+        assert_eq!(stop_targets_for_room(&active, "dm-founder", None), vec!["founder".to_string()]);
+        // Custom channel scopes strictly to members whose active_room matches the channel.
+        let ch_members = vec!["p-an".to_string(), "founder".to_string()];
+        assert_eq!(stop_targets_for_room(&active, "ch-eng", Some(&ch_members)), vec!["p-an".to_string()]);
+        let other_members = vec!["p-nam".to_string()];
+        assert!(stop_targets_for_room(&active, "ch-eng", Some(&other_members)).is_empty());
+        // Room with no active turns returns empty.
+        assert!(stop_targets_for_room(&active, "proj-bytehive", None).is_empty());
     }
 }

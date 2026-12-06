@@ -68,6 +68,16 @@ pub(super) fn resolve_delivery_state(
     DeliveryState::Sent
 }
 
+/// Treats an agent's `Working` state as `Idle` when their active turn belongs to a different room,
+/// preventing e.g. a private `dm-founder` turn from rendering "@CEO working" in `#team-hq`.
+pub(super) fn room_scoped_state(p: &super::model::OfficePerson, room_id: &str) -> OfficeState {
+    if p.state == OfficeState::Working && !p.is_working_in_room(room_id) {
+        OfficeState::Idle
+    } else {
+        p.state
+    }
+}
+
 /// Resolves the intended target seat(s) for an Owner message in `room_id`,
 /// reading live terminal exit codes from `fleet` so failures surface `DeliveryState::Failed`.
 pub(super) fn resolve_room_targets(
@@ -86,7 +96,7 @@ pub(super) fn resolve_room_targets(
     let to_status = |p: &super::model::OfficePerson| TargetStatus {
         id: p.id.clone(),
         name: if p.rank == Rank::Founder { "CEO".into() } else { p.name.clone() },
-        state: p.state,
+        state: room_scoped_state(p, room_id),
         seated: p.seated,
         error: seat_error(&p.id),
     };
@@ -252,5 +262,55 @@ mod tests {
         // Target has error -> Failed
         let failed = vec![target("nam", "Nam", OfficeState::Stopped, false, Some("exit code 1"))];
         assert_eq!(resolve_delivery_state(&owner, std::slice::from_ref(&owner), &failed, None, base + 5_000), DeliveryState::Failed("exit code 1".into()));
+    }
+
+    #[test]
+    fn room_scoped_state_isolates_cross_room_working_from_delivery_badge() {
+        use crate::company::types::Rank;
+        use crate::inbox::company::model::OfficePerson;
+
+        let ceo = OfficePerson {
+            id: "founder".into(),
+            name: "CEO".into(),
+            rank: Rank::Founder,
+            title: "CEO".into(),
+            state: OfficeState::Working,
+            doing: None,
+            floor_id: None,
+            seated: true,
+            cli: "agy".into(),
+            model: None,
+            effort: None,
+            shirt: "#111".into(),
+            hair: "#111".into(),
+            prop: "none".into(),
+            seat: 0,
+            printing: true,
+            active_room: Some("dm-founder".into()),
+        };
+
+        // CEO working in dm-founder MUST NOT appear as Working for unreplied messages in #team-hq or #proj-bytehive.
+        assert_eq!(super::room_scoped_state(&ceo, "dm-founder"), OfficeState::Working);
+        assert_eq!(super::room_scoped_state(&ceo, "team-hq"), OfficeState::Idle);
+        assert_eq!(super::room_scoped_state(&ceo, "proj-bytehive"), OfficeState::Idle);
+
+        let base = 1_700_000_000_000u64;
+        let hq_owner_msg = msg(1, "owner", base);
+        let hq_target = vec![target(&ceo.id, "CEO", super::room_scoped_state(&ceo, "team-hq"), ceo.seated, None)];
+        assert_eq!(
+            resolve_delivery_state(&hq_owner_msg, std::slice::from_ref(&hq_owner_msg), &hq_target, None, base + 5_000),
+            DeliveryState::Waking("CEO".into()),
+            "cross-room DM work must never render '@CEO working' in #team-hq"
+        );
+
+        let dm_target = vec![target(&ceo.id, "CEO", super::room_scoped_state(&ceo, "dm-founder"), ceo.seated, None)];
+        assert_eq!(
+            resolve_delivery_state(&hq_owner_msg, std::slice::from_ref(&hq_owner_msg), &dm_target, None, base + 5_000),
+            DeliveryState::Working("CEO".into())
+        );
+
+        // Non-Working states pass through unchanged regardless of room.
+        let stopped_ceo = OfficePerson { state: OfficeState::Stopped, active_room: None, ..ceo };
+        assert_eq!(super::room_scoped_state(&stopped_ceo, "team-hq"), OfficeState::Stopped);
     }
 }
