@@ -162,6 +162,7 @@ impl Engine {
         let mroom = Self::room_for_mission(&job_id);
         self.mirror_to_room(&mroom, floor_id, now, "owner", "You", "owner", "owner", ask.trim(), None, None);
         self.mirror_to_room(super::super::chat::HQ_ROOM, floor_id, now, "owner", "You", "owner", "owner", &format!("[Mission {job_id}] {}", ask.trim()), None, None);
+        self.set_active_room(super::super::types::FOUNDER_ID, mroom, host.now_ms());
         self.run(host, r.effects);
         Ok(())
     }
@@ -247,8 +248,11 @@ impl Engine {
             let now = host.now_ms().max(0) as u64;
             let mission = super::super::mission::from_plan(&job, plan, &company, now);
             super::super::mission::persist_everywhere(&self.root, &company, &mission);
+            let mroom = Self::room_for_mission(&job.id);
+            let now_i64 = host.now_ms();
             for w in super::super::mission::initial_wakes(&mission) {
                 let text = super::people::format_stage_wake(&job.id, &w);
+                self.set_active_room(w.person_id.clone(), mroom.clone(), now_i64);
                 effects.push(super::super::reduce::Effect::Deliver { person_id: w.person_id, text });
             }
             self.missions.insert(job.id.clone(), mission);

@@ -331,7 +331,7 @@ mod tests {
             id: id.into(), name: name.into(), rank, title: "Dev".into(), state: OfficeState::Idle,
             doing: None, floor_id: floor.map(str::to_string), seated: true, cli: "agy".into(),
             model: None, effort: None,
-            shirt: "#111".into(), hair: "#111".into(), prop: "laptop".into(), seat: 0, printing: false,
+            shirt: "#111".into(), hair: "#111".into(), prop: "laptop".into(), seat: 0, printing: false, active_room: None,
         }
     }
 

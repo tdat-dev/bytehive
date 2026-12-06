@@ -46,9 +46,9 @@ impl<'a> MarkdownRenderer<'a> {
     pub(super) fn render_document(&self, raw: &str) -> Div {
         let blocks = parse_blocks(raw);
         if blocks.is_empty() {
-            return text(BODY, self.ctx.tone).child(raw.to_string());
+            return text(BODY, self.ctx.tone).w_full().min_w_0().child(raw.to_string());
         }
-        let mut root = div().flex().flex_col().gap(px(5.0));
+        let mut root = div().w_full().min_w_0().flex().flex_col().gap(px(5.0));
         for (idx, block) in blocks.into_iter().enumerate() {
             root = root.child(self.render_block(idx, block));
         }
@@ -128,9 +128,15 @@ impl<'a> MarkdownRenderer<'a> {
     }
 
     fn render_list_row(&self, id: String, indent: usize, marker: Div, doc: InlineDoc, tone: u32) -> Div {
-        div().flex().items_start().gap(px(6.0)).pl(px(indent as f32 * 14.0))
+        div()
+            .w_full()
+            .min_w_0()
+            .flex()
+            .items_start()
+            .gap(px(6.0))
+            .pl(px(indent as f32 * 14.0))
             .child(marker)
-            .child(text(BODY, tone).flex_shrink(1.0).child(self.selectable_inline(id, doc, tone)))
+            .child(text(BODY, tone).flex_1().min_w_0().child(self.selectable_inline(id, doc, tone)))
     }
 
     fn render_block(&self, idx: usize, block: Block) -> Div {
@@ -141,9 +147,9 @@ impl<'a> MarkdownRenderer<'a> {
         match block {
             Block::Heading { level, doc } => {
                 let scale = match level { 1 => (16.5, 23.0, FontWeight::BOLD), 2 => (15.5, 22.0, FontWeight::SEMIBOLD), _ => (14.5, 21.0, FontWeight::SEMIBOLD) };
-                text(scale, tone).pt(px(2.0)).child(self.selectable_inline(id, doc, tone))
+                text(scale, tone).w_full().min_w_0().pt(px(2.0)).child(self.selectable_inline(id, doc, tone))
             }
-            Block::Paragraph(doc) => text(BODY, tone).child(self.selectable_inline(id, doc, tone)),
+            Block::Paragraph(doc) => text(BODY, tone).w_full().min_w_0().child(self.selectable_inline(id, doc, tone)),
             Block::Bullet { indent, doc } => {
                 let m = div().flex_none().text_size(px(BODY.0)).line_height(px(BODY.1)).text_color(marker_c).child("•");
                 self.render_list_row(id, indent, m, doc, tone)
@@ -164,8 +170,8 @@ impl<'a> MarkdownRenderer<'a> {
             Block::Quote(doc) => {
                 let bar = if on_tinted { hsla(0.0, 0.0, 1.0, 0.45) } else { c(review()).opacity(0.75) };
                 let q_tone = if on_tinted { 0xe5e5e5 } else { ink2() };
-                div().pl(px(10.0)).py(px(1.0)).border_l_2().border_color(bar)
-                    .child(text(BODY, q_tone).child(self.selectable_inline(id, doc, q_tone)))
+                div().w_full().min_w_0().pl(px(10.0)).py(px(1.0)).border_l_2().border_color(bar)
+                    .child(text(BODY, q_tone).w_full().min_w_0().child(self.selectable_inline(id, doc, q_tone)))
             }
             Block::Table(table) => self.render_table(&id, table),
             Block::CodeBlock { lang, code } => self.render_code_block(&id, lang, code),
@@ -206,9 +212,9 @@ impl<'a> MarkdownRenderer<'a> {
         let body_el = SelectableRichText::new(SharedString::from(format!("{id}-code")), plain, StyledText::new(code), Vec::new(), None, on_tinted)
             .with_document_order(self.ctx.next_doc_order())
             .with_focus_handle(self.ctx.focus_handle.clone());
-        div().rounded(px(10.0)).bg(bg).shadow(vec![ring(border)]).overflow_hidden().flex().flex_col()
+        div().w_full().min_w_0().rounded(px(10.0)).bg(bg).shadow(vec![ring(border)]).overflow_hidden().flex().flex_col()
             .child(header)
-            .child(div().px(px(10.0)).py(px(7.0)).font_family(MONO_FONT).text_size(px(12.5)).line_height(px(18.5)).text_color(c(self.ctx.tone)).child(body_el))
+            .child(div().w_full().min_w_0().overflow_hidden().px(px(10.0)).py(px(7.0)).font_family(MONO_FONT).text_size(px(12.5)).line_height(px(18.5)).text_color(c(self.ctx.tone)).child(body_el))
     }
 
     fn render_table(&self, id: &str, table: TableData) -> Div {
@@ -217,7 +223,7 @@ impl<'a> MarkdownRenderer<'a> {
         let hdr_bg = if on_tinted { hsla(0.0, 0.0, 1.0, 0.10) } else { white_at(0.06) };
         let zebra = if on_tinted { hsla(0.0, 0.0, 1.0, 0.04) } else { white_at(0.025) };
 
-        let mut grid = div().rounded(px(8.0)).shadow(vec![ring(border)]).overflow_hidden().flex().flex_col().min_w_0();
+        let mut grid = div().w_full().min_w_0().rounded(px(8.0)).shadow(vec![ring(border)]).overflow_hidden().flex().flex_col();
         grid = grid.child(self.render_table_row(format!("{id}-h"), &table.headers, &table.aligns, true, Some(hdr_bg), border));
         for (r_idx, row) in table.rows.iter().enumerate() {
             let bg = (r_idx % 2 == 1).then_some(zebra);
@@ -227,7 +233,7 @@ impl<'a> MarkdownRenderer<'a> {
     }
 
     fn render_table_row(&self, row_id: String, cells: &[InlineDoc], aligns: &[TableAlign], header: bool, bg: Option<Hsla>, border: Hsla) -> Div {
-        let mut row = div().flex().items_stretch().min_w_0();
+        let mut row = div().w_full().min_w_0().flex().items_stretch();
         if let Some(fill) = bg { row = row.bg(fill); }
         if !header { row = row.border_t_1().border_color(border); }
         let scale = if header { (13.0, 18.0, FontWeight::SEMIBOLD) } else { (13.0, 19.0, FontWeight::NORMAL) };

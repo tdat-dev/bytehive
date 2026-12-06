@@ -1,6 +1,7 @@
 //! Floating popovers rendered directly above the Team Workspace composer pill:
 //! AI engine picker, `@mention` autocomplete, `/slash` command menu, and Tools / Style selector.
 
+use crate::company::chat::KeyPointKind;
 use crate::company::types::{FOUNDER_ID, Rank};
 
 use super::composer_view::ComposerCtx;
@@ -271,7 +272,83 @@ impl Inbox {
 
     #[inline(never)]
     fn co_composer_tools_popup(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let mode = self.company.composer_mode;
+        let pin = self.company.pin_next;
         let tags = &self.company.composer_tags;
+
+        let mode_chip = |id: &'static str, label: &'static str, on: bool| {
+            div()
+                .id(id)
+                .cursor_pointer()
+                .h(px(26.0))
+                .px(px(10.0))
+                .rounded_full()
+                .flex()
+                .items_center()
+                .when(on, |d| d.bg(c(review()).opacity(0.2)).shadow(vec![ring(c(review()).opacity(0.55))]))
+                .when(!on, |d| d.bg(white_at(0.06)).hover(|h| h.bg(white_at(0.11))))
+                .child(text(META, if on { review() } else { ink2() }).font_weight(if on { FontWeight::SEMIBOLD } else { FontWeight::NORMAL }).child(label))
+        };
+        let mode_row = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(6.0))
+            .child(mode_chip("co-mode-chat", "Chat", mode == ComposerMode::Chat).on_click(cx.listener(|this, _, _, cx| {
+                this.company.composer_mode = ComposerMode::Chat;
+                this.company.solo_mode = false;
+                cx.notify();
+            })))
+            .child(mode_chip("co-mode-mission", "Mission", mode == ComposerMode::Mission).on_click(cx.listener(|this, _, _, cx| {
+                this.company.composer_mode = ComposerMode::Mission;
+                this.company.solo_mode = false;
+                cx.notify();
+            })))
+            .child(mode_chip("co-mode-solo", "1 AI", mode == ComposerMode::Solo).on_click(cx.listener(|this, _, _, cx| {
+                this.company.composer_mode = ComposerMode::Solo;
+                this.company.solo_mode = true;
+                cx.notify();
+            })));
+
+        let pin_section = (mode == ComposerMode::Chat).then(|| {
+            let mut row = div().flex().flex_wrap().gap(px(5.0));
+            for (id, label, val) in [
+                ("co-pin-off", "Off", None),
+                ("co-pin-dec", "Decision", Some(KeyPointKind::Decision)),
+                ("co-pin-con", "Rule", Some(KeyPointKind::Constraint)),
+                ("co-pin-q", "Question", Some(KeyPointKind::Question)),
+                ("co-pin-art", "File", Some(KeyPointKind::Artifact)),
+            ] {
+                let on = pin == val;
+                row = row.child(
+                    div()
+                        .id(id)
+                        .cursor_pointer()
+                        .h(px(24.0))
+                        .px(px(9.0))
+                        .rounded_full()
+                        .flex()
+                        .items_center()
+                        .when(on, |d| d.bg(c(work()).opacity(0.2)).shadow(vec![ring(c(work()).opacity(0.5))]))
+                        .when(!on, |d| d.bg(white_at(0.06)).hover(|h| h.bg(white_at(0.11))))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.company.pin_next = val;
+                            cx.notify();
+                        }))
+                        .child(text(META, if on { work() } else { ink2() }).child(label)),
+                );
+            }
+            div()
+                .pt(px(6.0))
+                .border_t_1()
+                .border_color(line())
+                .flex()
+                .flex_col()
+                .gap(px(5.0))
+                .child(text(META, ink3()).child("Pin next message (max 3 in #team-hq · 5 others)"))
+                .child(row)
+        });
+
         let mut style_chips = div().flex().flex_wrap().gap(px(6.0));
         for label in &COMPOSER_STYLE_TAGS {
             let on = tags.iter().any(|t| t == label);
@@ -341,8 +418,16 @@ impl Inbox {
                 .bg(c(raised()))
                 .shadow(vec![ring(line_control()), lift()])
                 .gap(px(8.0))
-                .child(self.co_popup_header("TOOLS & RESPONSE STYLE", "co-tools-close", cx))
-                .child(style_chips)
+                .child(self.co_popup_header("TOOLS & OPTIONS", "co-tools-close", cx))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(5.0))
+                        .child(text(META, ink3()).child("Mode"))
+                        .child(mode_row),
+                )
+                .children(pin_section)
                 .child(
                     div()
                         .pt(px(6.0))
@@ -351,7 +436,18 @@ impl Inbox {
                         .flex()
                         .flex_col()
                         .gap(px(5.0))
-                        .child(text(META, ink3()).child("Context & Attachments"))
+                        .child(text(META, ink3()).child("Response style"))
+                        .child(style_chips),
+                )
+                .child(
+                    div()
+                        .pt(px(6.0))
+                        .border_t_1()
+                        .border_color(line())
+                        .flex()
+                        .flex_col()
+                        .gap(px(5.0))
+                        .child(text(META, ink3()).child("Context & MCP"))
                         .child(quick_ctx),
                 )
                 .into_any_element(),

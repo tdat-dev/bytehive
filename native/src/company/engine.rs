@@ -108,6 +108,8 @@ pub struct CompanyView {
     pub channels: Vec<super::channels::ChannelDef>,
     /// Per-agent Kanban tasks persisted in `kanban.json`.
     pub kanban: Vec<super::kanban::AgentTask>,
+    /// Strictly room-scoped active turn map (`person_id -> room_id`) so typing/live activity never leaks across rooms.
+    pub active_rooms: BTreeMap<String, String>,
 }
 
 pub struct Engine {
@@ -150,6 +152,8 @@ pub struct Engine {
     pub(crate) channels: super::channels::ChannelBook,
     /// Per-agent Kanban board persisted in `<company_root>/kanban.json`.
     pub(crate) kanban: super::kanban::AgentKanbanStore,
+    /// Room where each agent's currently active turn was triggered (`person_id -> (room_id, since_ms)`).
+    pub(crate) active_rooms: HashMap<String, (String, i64)>,
     /// Goes up on every change the screen should follow.
     pub changes: u64,
     /// What was handed to someone, typed at once (false) or waiting (true).
@@ -192,6 +196,7 @@ impl Engine {
             rooms: BTreeMap::new(),
             channels: super::channels::ChannelBook::default(),
             kanban: super::kanban::AgentKanbanStore::default(),
+            active_rooms: HashMap::new(),
             changes: 0,
             #[cfg(test)]
             said: Vec::new(),
@@ -218,6 +223,7 @@ impl Engine {
         }
         self.read_requests(host);
         self.send_waiting(host);
+        self.prune_idle_active_rooms(host);
         self.prune_expired_kanban(host);
         let now = host.now_ms();
         // A clock moved back would hold the watch off for as long as it moved.
@@ -299,6 +305,7 @@ impl Engine {
         self.rooms.clear();
         self.channels.clear();
         self.kanban.clear();
+        self.active_rooms.clear();
         self.requests.reset();
         self.changed();
     }
@@ -799,6 +806,37 @@ impl Engine {
         Ok(())
     }
 
+    pub(crate) fn set_active_room(&mut self, person_id: impl Into<String>, room_id: impl Into<String>, now_ms: i64) {
+        self.active_rooms.insert(person_id.into(), (room_id.into(), now_ms));
+    }
+
+    pub(crate) fn clear_active_room(&mut self, person_id: &str) {
+        if self.active_rooms.remove(person_id).is_some() {
+            self.changed();
+        }
+    }
+
+    fn prune_idle_active_rooms(&mut self, host: &dyn Host) {
+        const GRACE_MS: i64 = 3_000;
+        let now = host.now_ms();
+        let mut removed = false;
+        self.active_rooms.retain(|pid, (_, since)| {
+            if self.outbox.iter().any(|p| p.person == *pid) {
+                return true;
+            }
+            let keep = host.seat(pid).is_some_and(|s| {
+                s.running && (!s.at_prompt || now.saturating_sub(*since) < GRACE_MS)
+            });
+            if !keep {
+                removed = true;
+            }
+            keep
+        });
+        if removed {
+            self.changed();
+        }
+    }
+
     pub fn view(&self) -> CompanyView {
         let alerts = self.alerts();
         let mut job_cards: BTreeMap<String, JobCards> = BTreeMap::new();
@@ -818,6 +856,7 @@ impl Engine {
             rooms: self.rooms.clone(),
             channels: self.channels.all().to_vec(),
             kanban: self.kanban.all().to_vec(),
+            active_rooms: self.active_rooms.iter().map(|(k, (r, _))| (k.clone(), r.clone())).collect(),
             locked_by_other: self.elsewhere,
             error: self.load_error.clone(),
             ..CompanyView::default()

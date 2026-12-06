@@ -308,7 +308,7 @@ impl Inbox {
             self.co_push_timeline(&room_id, msgs, m, &mut items, cx);
         }
         for person in m.everyone().filter(|p| ch.members.iter().any(|id| id == &p.id)) {
-            if let Some(live) = self.co_live_agent_bubble(person, cx) {
+            if let Some(live) = self.co_live_agent_bubble(person, &room_id, cx) {
                 items.push(live);
             }
         }

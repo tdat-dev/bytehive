@@ -1100,20 +1100,29 @@ impl Inbox {
             .into_any_element()
     }
 
-    /// Subtle Grok-style centered live typing strip above the floating composer, scoped to the active room.
+    /// Canonical room id for the currently visible CenterView (`None` for Quick Solo).
+    pub(super) fn co_current_room_id(&self) -> Option<String> {
+        match &self.company.center {
+            CenterView::Hq => Some(HQ_ROOM.to_string()),
+            CenterView::ProjectRoom(fid) => Some(project_room_id(fid)),
+            CenterView::Channel(cid) => Some(cid.clone()),
+            CenterView::Mission(jid) => Some(mission_room_id(jid)),
+            CenterView::Agent(pid) => Some(dm_room_id(pid)),
+            CenterView::Solo(_) => None,
+        }
+    }
+
+    /// Subtle Grok-style centered live typing strip above the floating composer, strictly scoped to the active room.
     fn co_live_presence_bar(&self, m: &OfficeModel, channels: &[ChannelDef]) -> Option<Div> {
+        let room_id = self.co_current_room_id()?;
         let ch_members: Option<&[String]> = match &self.company.center {
             CenterView::Channel(cid) => channels.iter().find(|c| &c.id == cid).map(|c| c.members.as_slice()),
             _ => None,
         };
         let active: Vec<String> = m
             .everyone()
-            .filter(|p| p.state == OfficeState::Working)
-            .filter(|p| match &self.company.center {
-                CenterView::Agent(pid) => &p.id == pid,
-                CenterView::Channel(_) => ch_members.is_none_or(|list| list.iter().any(|id| id == &p.id)),
-                _ => true,
-            })
+            .filter(|p| p.is_working_in_room(&room_id))
+            .filter(|p| ch_members.is_none_or(|list| list.iter().any(|id| id == &p.id)))
             .map(|p| {
                 let who = if p.rank == Rank::Founder { "CEO".to_string() } else { p.name.clone() };
                 format!("{who} is thinking")
@@ -1397,7 +1406,7 @@ impl Inbox {
         }
 
         for person in m.everyone() {
-            if let Some(live) = self.co_live_agent_bubble(person, cx) {
+            if let Some(live) = self.co_live_agent_bubble(person, HQ_ROOM, cx) {
                 items.push(live);
             }
         }
@@ -1666,7 +1675,7 @@ impl Inbox {
             }
         }
         for person in m.everyone() {
-            if let Some(live) = self.co_live_agent_bubble(person, cx) {
+            if let Some(live) = self.co_live_agent_bubble(person, &mroom_id, cx) {
                 items.push(live);
             }
         }
@@ -1710,7 +1719,7 @@ impl Inbox {
         }
 
         if let Some(ceo) = &m.founder
-            && let Some(live) = self.co_live_agent_bubble(ceo, cx)
+            && let Some(live) = self.co_live_agent_bubble(ceo, &mroom_id, cx)
         {
             items.push(live);
         }
@@ -2064,7 +2073,7 @@ impl Inbox {
                     })),
             );
         }
-        if let Some(live) = self.co_live_agent_bubble(p, cx) {
+        if let Some(live) = self.co_live_agent_bubble(p, &dm_rid, cx) {
             items.push(live);
         }
 
@@ -2145,7 +2154,7 @@ impl Inbox {
             let is_copied = self.company.copy_feedback.is_copied(&ck, now);
             let flashing = self.company.chat_search.is_flashing(&solo_room_key, msg.seq, now);
             let (parsed_quote, body_text) = chat_media::extract_quote_reply(&msg.text);
-            let img_paths = chat_media::extract_image_paths(body_text);
+            let media = chat_media::extract_media_attachments(body_text);
             let payload = msg.text.clone();
             seq_map.insert(msg.seq, items.len());
             if msg.from_id == "owner" {
@@ -2154,6 +2163,8 @@ impl Inbox {
                 let seq = msg.seq;
                 let mut ob = div()
                     .max_w(px(540.0))
+                    .min_w_0()
+                    .overflow_hidden()
                     .px(px(14.0))
                     .py(px(8.0))
                     .rounded_tl(px(R_BUBBLE))
@@ -2168,15 +2179,19 @@ impl Inbox {
                 if let Some(q) = &parsed_quote {
                     ob = ob.child(self.co_quote_card(&solo_room_key, seq, q, true, cx));
                 }
-                if !body_text.trim().is_empty() {
-                    ob = ob.child(markdown::render_markdown(body_text, &md_ctx));
+                if !media.body.trim().is_empty() {
+                    ob = ob.child(markdown::render_markdown(&media.body, &md_ctx));
                 }
-                if let Some(strip) = self.co_image_strip(&format!("so-{solo_room_key}-{seq}"), &img_paths, cx) {
+                if let Some(strip) = self.co_image_strip(&format!("so-{solo_room_key}-{seq}"), &media.images, cx) {
                     ob = ob.child(strip);
+                }
+                if let Some(chips) = self.co_file_chips(&media.files, &media.images, true) {
+                    ob = ob.child(chips);
                 }
                 items.push(
                     div()
                         .w_full()
+                        .min_w_0()
                         .flex()
                         .flex_col()
                         .items_end()
@@ -2216,6 +2231,8 @@ impl Inbox {
                 let md_ctx = self.co_md_ctx(format!("md-solo-a-{solo_room_key}-{}", msg.seq), ink(), false, cx);
                 let mut ab = div()
                     .max_w(px(560.0))
+                    .min_w_0()
+                    .overflow_hidden()
                     .px(px(14.0))
                     .py(px(8.0))
                     .rounded_tl(px(R_BUBBLE))
@@ -2233,15 +2250,19 @@ impl Inbox {
                 if let Some(q) = &parsed_quote {
                     ab = ab.child(self.co_quote_card(&solo_room_key, msg.seq, q, false, cx));
                 }
-                if !body_text.trim().is_empty() {
-                    ab = ab.child(markdown::render_markdown(body_text, &md_ctx));
+                if !media.body.trim().is_empty() {
+                    ab = ab.child(markdown::render_markdown(&media.body, &md_ctx));
                 }
-                if let Some(strip) = self.co_image_strip(&format!("sa-{solo_room_key}-{}", msg.seq), &img_paths, cx) {
+                if let Some(strip) = self.co_image_strip(&format!("sa-{solo_room_key}-{}", msg.seq), &media.images, cx) {
                     ab = ab.child(strip);
+                }
+                if let Some(chips) = self.co_file_chips(&media.files, &media.images, false) {
+                    ab = ab.child(chips);
                 }
                 items.push(
                     div()
                         .w_full()
+                        .min_w_0()
                         .flex()
                         .flex_col()
                         .items_start()
@@ -2250,6 +2271,7 @@ impl Inbox {
                         .child(
                             div()
                                 .w_full()
+                                .min_w_0()
                                 .flex()
                                 .items_end()
                                 .gap(px(8.0))

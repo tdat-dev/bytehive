@@ -71,6 +71,15 @@ pub(super) struct OfficePerson {
     pub prop: String,
     pub seat: usize,
     pub printing: bool,
+    /// Room id where this person's current active turn was triggered (only `Some` while Working).
+    pub active_room: Option<String>,
+}
+
+impl OfficePerson {
+    /// True strictly when this person is actively Working in `room_id`.
+    pub(super) fn is_working_in_room(&self, room_id: &str) -> bool {
+        self.state == OfficeState::Working && self.active_room.as_deref() == Some(room_id)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -184,6 +193,7 @@ fn to_person(p: &Person, role: Option<&RoleDef>, pane: Option<&Pane>, jobs: &[Jo
         prop,
         seat,
         printing: pane.is_some_and(|x| x.printing),
+        active_room: None,
     }
 }
 
@@ -299,4 +309,63 @@ pub(super) fn with_air(mut m: OfficeModel, boards: &BTreeMap<String, BoardCounts
     }
     m.flights = flights.to_vec();
     m
+}
+
+/// Attaches strictly room-scoped active turn attribution to Working people so DM/channel typing never leaks.
+pub(super) fn with_active_rooms(mut m: OfficeModel, active_rooms: &BTreeMap<String, String>) -> OfficeModel {
+    let apply = |p: &mut OfficePerson| {
+        p.active_room = (p.state == OfficeState::Working)
+            .then(|| active_rooms.get(&p.id).cloned())
+            .flatten();
+    };
+    if let Some(f) = &mut m.founder {
+        apply(f);
+    }
+    for fl in &mut m.floors {
+        for p in &mut fl.people {
+            apply(p);
+        }
+    }
+    m
+}
+
+#[cfg(test)]
+mod active_room_tests {
+    use super::*;
+    use crate::company::types::{Company, FOUNDER_ID, Floor, Look};
+    use serde_json::Map;
+
+    #[test]
+    fn with_active_rooms_isolates_working_dm_from_channels_and_clears_idle() {
+        let mut c = Company::empty();
+        c.floors.push(Floor { id: "bytehive".into(), dir: "D:\\bh".into(), name: "bytehive".into(), extra: Map::new() });
+        c.people.push(Person {
+            id: FOUNDER_ID.into(), name: "CEO".into(), role: "founder".into(), rank: Rank::Founder,
+            floor: None, boss: None, cli: "agy".into(), model: None, effort: None, look: Look::default(),
+            session: None, worktree: None, branch: None, extra: Map::new(),
+        });
+        let panes = vec![Pane {
+            person_id: FOUNDER_ID.into(),
+            status: TaskStatus { state: TaskState::Working, ask: None, limit: None, blocked: None, spent: false, stuck: None, clash: None },
+            doing: None,
+            nothing_to_merge: false,
+            printing: true,
+        }];
+        let active = BTreeMap::from([(FOUNDER_ID.to_string(), "dm-founder".to_string())]);
+        let m = with_active_rooms(office_model(&c, &[], &[], &panes, &[], &BTreeMap::new(), &["D:\\bh".into()]), &active);
+        let ceo = m.founder.as_ref().unwrap();
+        assert!(ceo.is_working_in_room("dm-founder"));
+        assert!(!ceo.is_working_in_room("team-hq"));
+        assert!(!ceo.is_working_in_room("proj-bytehive"));
+
+        let idle_panes = vec![Pane {
+            person_id: FOUNDER_ID.into(),
+            status: TaskStatus { state: TaskState::Idle, ask: None, limit: None, blocked: None, spent: false, stuck: None, clash: None },
+            doing: None,
+            nothing_to_merge: false,
+            printing: false,
+        }];
+        let m_idle = with_active_rooms(office_model(&c, &[], &[], &idle_panes, &[], &BTreeMap::new(), &["D:\\bh".into()]), &active);
+        assert_eq!(m_idle.founder.as_ref().unwrap().active_room, None);
+    }
 }

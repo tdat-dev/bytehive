@@ -120,6 +120,7 @@ impl Engine {
         };
 
         let proj_tag = project_tag_for(&company, effective_floor.as_deref());
+        let now_i64 = host.now_ms();
         let mut effects: Vec<Effect> = Vec::new();
         {
             let room = self.ensure_room_mut(&company, room_key, effective_floor.as_deref());
@@ -135,6 +136,11 @@ impl Engine {
             let appended = room.messages.last().cloned();
             let snapshot = room.clone();
             persist_room_everywhere(&self.root, &company, &snapshot, appended.as_ref());
+        }
+        for e in &effects {
+            if let Effect::Deliver { person_id, .. } = e {
+                self.set_active_room(person_id.clone(), room_key, now_i64);
+            }
         }
         self.changed();
         self.run(host, effects);
@@ -345,9 +351,11 @@ impl Engine {
             let snapshot = r.clone();
             persist_room_everywhere(&self.root, &company, &snapshot, appended.as_ref());
         }
+        self.clear_active_room(&sender.id);
         for e in &effects {
             if let Effect::Deliver { person_id, .. } = e {
                 self.air.sent(*ts, &sender.id, person_id, now);
+                self.set_active_room(person_id.clone(), room_key, now);
             }
         }
         self.changed();
@@ -432,6 +440,12 @@ impl Engine {
                 if let Some(delta) = room.take_delta_for(tid, proj_tag.as_deref()) {
                     effects.push(Effect::Deliver { person_id: tid.clone(), text: delta });
                 }
+            }
+        }
+        let now_i64 = host.now_ms();
+        for e in &effects {
+            if let Effect::Deliver { person_id, .. } = e {
+                self.set_active_room(person_id.clone(), room_key, now_i64);
             }
         }
         self.changed();

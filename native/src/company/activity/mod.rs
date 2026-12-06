@@ -26,10 +26,10 @@ impl ActivityPhase {
     pub fn label(self) -> &'static str {
         match self {
             Self::Thinking => "Thinking",
-            Self::Reading => "Reading",
-            Self::Editing => "Editing",
-            Self::Running => "Running",
-            Self::CallingTool => "Calling Tool",
+            Self::Reading => "Exploring files",
+            Self::Editing => "Editing files",
+            Self::Running => "Running command",
+            Self::CallingTool => "Calling tools",
             Self::Working => "Working",
         }
     }

@@ -21,9 +21,7 @@ pub(super) struct ComposerCtx<'a> {
     pub active_model: Option<String>,
     pub active_effort: Option<String>,
     pub raw_draft: String,
-    pub typed: String,
     pub has_payload: bool,
-    pub has_any_draft: bool,
     pub live_mention: Option<String>,
     pub live_slash: Option<String>,
     pub cmp_picker_open: bool,
@@ -50,10 +48,7 @@ impl Inbox {
         let ctx = self.co_composer_ctx(m, channels, compact, ask, cx);
         let popups = self.co_composer_popups(m, &ctx, cx);
 
-        let mut pill_top = Vec::with_capacity(5);
-        if let Some(el) = self.co_composer_dm_bar(ctx.active_agent, cx) {
-            pill_top.push(el);
-        }
+        let mut pill_top = Vec::with_capacity(3);
         if let Some(el) = self.co_composer_reply_banner(cx) {
             pill_top.push(el);
         }
@@ -61,9 +56,6 @@ impl Inbox {
             pill_top.push(el);
         }
         if let Some(el) = self.co_composer_active_tags(cx) {
-            pill_top.push(el);
-        }
-        if let Some(el) = self.co_composer_mention_strip(m, &ctx, cx) {
             pill_top.push(el);
         }
 
@@ -103,12 +95,7 @@ impl Inbox {
         };
 
         let raw_draft = ask.read(cx).value().to_string();
-        let typed = raw_draft.trim().to_string();
-        let has_payload = !typed.is_empty() || !self.company.staged_files.is_empty();
-        let has_any_draft = has_payload
-            || self.company.reply_to.is_some()
-            || !self.company.composer_tags.is_empty()
-            || self.company.pin_next.is_some();
+        let has_payload = !raw_draft.trim().is_empty() || !self.company.staged_files.is_empty();
 
         let live_mention = extract_trigger_query(&raw_draft, '@').map(|(_, q)| q.to_ascii_lowercase());
         let live_slash = if live_mention.is_none() {
@@ -138,9 +125,7 @@ impl Inbox {
             active_model,
             active_effort,
             raw_draft,
-            typed,
             has_payload,
-            has_any_draft,
             live_mention,
             live_slash,
             cmp_picker_open,

@@ -434,3 +434,49 @@ fn engine_room_post_enforces_pin_caps_normalizes_text_dedups_and_updates_delta_f
     assert!(d6.text.ends_with('…'));
     assert!(d6.text.chars().count() <= super::super::chat::MAX_PIN_TEXT_CHARS);
 }
+
+#[test]
+fn active_rooms_strictly_scopes_dm_and_channel_turns_and_clears_on_reply_or_idle() {
+    let (_proj, dir, mut t) = isolated_t();
+    let fid = t.e.view().company.unwrap().floors[0].id.clone();
+    let dev_id = t.e.hire_specialist(&mut t.host, "developer", "agy", Some(&fid)).unwrap();
+    let dev_name = t.e.view().company.unwrap().people.iter().find(|p| p.id == dev_id).unwrap().name.clone();
+    let now = t.host.now;
+    t.host.add_seat(&dev_id, &dev_name, &dir, SeatView { running: true, at_prompt: true, spawned_at: Some(now - 60_000), ..SeatView::default() });
+    t.host.typed.clear();
+
+    // 1. Owner posts in private CEO DM (`dm-founder`) -> CEO's active_room is strictly `dm-founder`.
+    t.e.post_owner_chat(&mut t.host, "dm-founder", Some(&fid), "Private CEO check", None).unwrap();
+    let view = t.e.view();
+    assert_eq!(view.active_rooms.get(FOUNDER_ID).map(String::as_str), Some("dm-founder"));
+    assert_eq!(view.active_rooms.get(&dev_id), None);
+
+    // 2. When CEO replies in `dm-founder`, CEO's active_room clears immediately.
+    t.request(serde_json::json!({
+        "type": "room-post",
+        "ts": 500,
+        "from": FOUNDER_ID,
+        "room": "dm-founder",
+        "text": "Got it privately.",
+        "notify": []
+    }));
+    assert_eq!(t.e.view().active_rooms.get(FOUNDER_ID), None, "replying must clear sender active_room");
+
+    // 3. CEO posts in `proj-<fid>` waking `@dev` -> dev's active_room is strictly `proj-<fid>`.
+    let proj_room = format!("proj-{fid}");
+    t.request(serde_json::json!({
+        "type": "room-post",
+        "ts": 600,
+        "from": FOUNDER_ID,
+        "room": proj_room,
+        "text": format!("@{dev_name} check build"),
+        "notify": [dev_name]
+    }));
+    assert_eq!(t.e.view().active_rooms.get(&dev_id).map(String::as_str), Some(proj_room.as_str()));
+    assert_eq!(t.e.view().active_rooms.get(FOUNDER_ID), None);
+
+    // 4. Once dev's seat returns to idle prompt past the grace window, tick() prunes stale active_room.
+    t.host.now += 5_000;
+    t.e.tick(&mut t.host);
+    assert_eq!(t.e.view().active_rooms.get(&dev_id), None, "idle seat past grace window must clear active_room");
+}

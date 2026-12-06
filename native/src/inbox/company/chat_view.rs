@@ -18,7 +18,7 @@ use crate::company::mission::MissionState;
 use crate::company::types::FOUNDER_ID;
 
 use super::look::*;
-use super::model::{OfficeModel, OfficePerson, OfficeState};
+use super::model::{OfficeModel, OfficePerson};
 use super::state::{CenterView, ComposerMode, RightPanel};
 use super::workspace::{ai_label, channel_slug};
 use super::*;
@@ -332,7 +332,7 @@ impl Inbox {
         let is_copied = self.company.copy_feedback.is_copied(&copy_key, now);
         let flashing = self.company.chat_search.is_flashing(room_id, seq, now);
         let (parsed_quote, body_text) = chat_media::extract_quote_reply(&msg.text);
-        let img_paths = chat_media::extract_image_paths(body_text);
+        let media = chat_media::extract_media_attachments(body_text);
         let top_gap = if grp.grouped_with_prev { 0.0 } else { 12.0 };
 
         // Owner bubble: right-aligned Grok Bot bubble
@@ -413,6 +413,8 @@ impl Inbox {
             let ctx_txt = msg.text.clone();
             let mut ob = div()
                 .max_w(px(580.0))
+                .min_w_0()
+                .overflow_hidden()
                 .px(px(14.0))
                 .py(px(8.0))
                 .rounded_tl(px(R_BUBBLE))
@@ -433,14 +435,18 @@ impl Inbox {
             if let Some(q) = &parsed_quote {
                 ob = ob.child(self.co_quote_card(room_id, seq, q, true, cx));
             }
-            if !body_text.trim().is_empty() {
-                ob = ob.child(markdown::render_markdown(body_text, &md_ctx));
+            if !media.body.trim().is_empty() {
+                ob = ob.child(markdown::render_markdown(&media.body, &md_ctx));
             }
-            if let Some(strip) = self.co_image_strip(&format!("o-{room_id}-{seq}"), &img_paths, cx) {
+            if let Some(strip) = self.co_image_strip(&format!("o-{room_id}-{seq}"), &media.images, cx) {
                 ob = ob.child(strip);
+            }
+            if let Some(chips) = self.co_file_chips(&media.files, &media.images, true) {
+                ob = ob.child(chips);
             }
             return div()
                 .w_full()
+                .min_w_0()
                 .pt(px(top_gap))
                 .flex()
                 .flex_col()
@@ -487,11 +493,6 @@ impl Inbox {
         if let Some(pid) = &msg.pin_id {
             head = head.child(div().px(px(6.0)).py(px(1.0)).rounded_full().bg(c(work()).opacity(0.16)).child(text(META, work()).child(format!("Pinned {pid}"))));
         }
-        if let Some(p) = person
-            && p.state == OfficeState::Working
-        {
-            head = head.child(activity::render_working_badge(p.doing.as_deref()));
-        }
 
         let md_ctx = self.co_md_ctx(format!("md-{room_id}-{seq}"), ink(), false, cx);
         let ctx_rid = room_id.to_string();
@@ -500,6 +501,8 @@ impl Inbox {
         let rich = chat_cards::detect_rich_cards(msg);
         let mut bubble = div()
             .max_w(px(640.0))
+            .min_w_0()
+            .overflow_hidden()
             .px(px(14.0))
             .py(px(8.0))
             .rounded_tl(px(if grp.grouped_with_prev { 6.0 } else { R_BUBBLE }))
@@ -526,11 +529,14 @@ impl Inbox {
         if let Some(q) = &parsed_quote {
             bubble = bubble.child(self.co_quote_card(room_id, seq, q, false, cx));
         }
-        if !body_text.trim().is_empty() {
-            bubble = bubble.child(markdown::render_markdown(body_text, &md_ctx));
+        if !media.body.trim().is_empty() {
+            bubble = bubble.child(markdown::render_markdown(&media.body, &md_ctx));
         }
-        if let Some(strip) = self.co_image_strip(&format!("a-{room_id}-{seq}"), &img_paths, cx) {
+        if let Some(strip) = self.co_image_strip(&format!("a-{room_id}-{seq}"), &media.images, cx) {
             bubble = bubble.child(strip);
+        }
+        if let Some(chips) = self.co_file_chips(&media.files, &media.images, false) {
+            bubble = bubble.child(chips);
         }
 
         if let Some(art) = &msg.artifact {
@@ -640,6 +646,7 @@ impl Inbox {
 
         div()
             .w_full()
+            .min_w_0()
             .pt(px(top_gap))
             .flex()
             .flex_col()
@@ -650,6 +657,7 @@ impl Inbox {
             .child(
                 div()
                     .w_full()
+                    .min_w_0()
                     .flex()
                     .items_end()
                     .gap(px(8.0))
@@ -659,8 +667,11 @@ impl Inbox {
             .child(div().pl(px(38.0)).child(actions))
     }
 
-    /// Live Agent Thinking & Execution Steps Activity Card inside the chat stream.
-    pub(super) fn co_live_agent_bubble(&self, person: &OfficePerson, cx: &mut Context<Self>) -> Option<Div> {
+    /// Live Agent Thinking & Execution Steps Activity Card inside the chat stream, strictly room-scoped.
+    pub(super) fn co_live_agent_bubble(&self, person: &OfficePerson, room_id: &str, cx: &mut Context<Self>) -> Option<Div> {
+        if !person.is_working_in_room(room_id) {
+            return None;
+        }
         activity::render_live_activity_card(self, person, cx)
     }
 
@@ -781,7 +792,7 @@ impl Inbox {
             self.co_push_timeline(&room_id, msgs, m, &mut items, cx);
         }
         for person in m.everyone() {
-            if let Some(live) = self.co_live_agent_bubble(person, cx) {
+            if let Some(live) = self.co_live_agent_bubble(person, &room_id, cx) {
                 items.push(live);
             }
         }

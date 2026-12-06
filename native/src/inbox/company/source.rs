@@ -396,7 +396,10 @@ impl Inbox {
         // Someone who never gave a job keeps a quiet rail.
         let alerts = if view.jobs.is_empty() { Vec::new() } else { view.alerts.clone() };
         let open = vec![dir];
-        let model = with_air(office_model(company, &view.jobs, &alerts, &panes, &view.roles, &view.job_cards, &open), &view.boards, &view.flights);
+        let model = super::model::with_active_rooms(
+            with_air(office_model(company, &view.jobs, &alerts, &panes, &view.roles, &view.job_cards, &open), &view.boards, &view.flights),
+            &view.active_rooms,
+        );
         Snapshot { model: Some(model), note: None, error: view.error.clone() }
     }
 }

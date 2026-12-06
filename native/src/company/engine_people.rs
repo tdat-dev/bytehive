@@ -389,6 +389,7 @@ impl Engine {
             return;
         };
         let mut effects: Vec<Effect> = Vec::new();
+        let mut mission_room: Option<String> = None;
         match req {
             CompanyRequest::TeamPost { ts, from, job, stage, text, artifact } => {
                 let Some(sender) = person_by_id(&company, from).cloned() else { return };
@@ -405,6 +406,8 @@ impl Engine {
                 let outcome = apply_submit(m, &sender, stage, handoff.clone(), artifact.clone(), *ts);
                 persist_everywhere(&self.root, &company, m);
                 let mroom = Self::room_for_mission(job);
+                mission_room = Some(mroom.clone());
+                self.clear_active_room(&sender.id);
                 let pin = artifact.as_ref().map(|a| (super::super::chat::KeyPointKind::Artifact, format!("Stage #{stage}: {a}")));
                 self.mirror_to_room(&mroom, sender.floor.as_deref(), *ts, &sender.id, &sender.name, &sender.role, "handoff", &format!("[#{stage}] {handoff}"), artifact.clone(), pin);
                 self.changed();
@@ -441,6 +444,8 @@ impl Engine {
                 let outcome = apply_verdict(m, &sender, stage, *pass, notes.clone(), max_returns, *ts);
                 persist_everywhere(&self.root, &company, m);
                 let mroom = Self::room_for_mission(job);
+                mission_room = Some(mroom.clone());
+                self.clear_active_room(&sender.id);
                 let label = if *pass { "PASS" } else { "CHANGES REQUESTED" };
                 self.mirror_to_room(&mroom, sender.floor.as_deref(), *ts, &sender.id, &sender.name, &sender.role, "verdict", &format!("[#{stage} {label}] {notes}"), None, None);
                 self.changed();
@@ -483,6 +488,14 @@ impl Engine {
                 }
             }
             _ => {}
+        }
+        if let Some(mroom) = mission_room {
+            let now_i64 = host.now_ms();
+            for e in &effects {
+                if let Effect::Deliver { person_id, .. } = e {
+                    self.set_active_room(person_id.clone(), mroom.clone(), now_i64);
+                }
+            }
         }
         self.run(host, effects);
     }
