@@ -54,7 +54,7 @@ impl Inbox {
                             this.company.reply_to = None;
                             cx.notify();
                         }))
-                        .child(text(META, ink3()).child("x")),
+                        .child(icon("x", 12.0, c(ink3()))),
                 )
                 .into_any_element(),
         )
@@ -128,7 +128,7 @@ impl Inbox {
                             .hover(|h| h.bg(danger_soft()))
                             .tooltip(tip("Remove attachment"))
                             .on_click(cx.listener(move |this, _, _, cx| this.co_remove_attachment(idx, cx)))
-                            .child(text(META, ink3()).child("x")),
+                            .child(icon("x", 12.0, c(ink3()))),
                     ),
             );
         }
@@ -187,7 +187,7 @@ impl Inbox {
                         cx.notify();
                     }))
                     .child(text(META, tone).child(label))
-                    .child(text(META, tone).child("×")),
+                    .child(icon("x", 10.5, c(tone))),
             );
         }
         if let Some(pk) = pin {
@@ -210,7 +210,7 @@ impl Inbox {
                         cx.notify();
                     }))
                     .child(text(META, work()).child(format!("Pin: {}", pk.label())))
-                    .child(text(META, work()).child("×")),
+                    .child(icon("x", 10.5, c(work()))),
             );
         }
         for tag in tags {
@@ -231,7 +231,7 @@ impl Inbox {
                     .tooltip(tip("Click to remove style/tool modifier"))
                     .on_click(cx.listener(move |this, _, _, cx| this.co_toggle_composer_tag(&t_rm, cx)))
                     .child(text(META, review()).child(tag.clone()))
-                    .child(text(META, review()).child("×")),
+                    .child(icon("x", 10.5, c(review()))),
             );
         }
         Some(row.into_any_element())

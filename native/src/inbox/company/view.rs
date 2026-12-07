@@ -162,7 +162,7 @@ impl Inbox {
                                     this.company.right_panel = RightPanel::Decisions;
                                     cx.notify();
                                 }))
-                                .child(text(META, ink2()).child("x")),
+                                .child(icon("x", 13.5, c(ink2()))),
                         );
                     let mut side = div()
                         .flex()
@@ -312,7 +312,7 @@ impl Inbox {
                 .gap(px(S1))
                 .ml(px(S3))
                 .child(back)
-                .child(text(ROW, ink3()).child("\u{203a}"))
+                .child(icon("chevron-right", 12.5, c(ink3())))
                 .child(text(ROW, ink()).font_weight(FontWeight::SEMIBOLD).child(seat.spec.name.clone()))
                 .into_any_element(),
         )
@@ -390,7 +390,7 @@ impl Inbox {
                                     this.company.sidebar_hidden = !this.company.sidebar_hidden;
                                     cx.notify();
                                 }))
-                                .child(text(META, ink2()).child(if sidebar_hidden { ">>" } else { "<<" })),
+                                .child(icon("panel-left", 14.5, c(if sidebar_hidden { ink() } else { ink2() }))),
                         )
                     })
                     .child(match at_floor {
@@ -412,7 +412,7 @@ impl Inbox {
                                     .on_click(cx.listener(|this, _, _, cx| this.co_level(crate::office3d::layout::Level::Building, cx)))
                                     .child(words::COMPANY),
                             )
-                            .child(div().flex_none().px(px(6.0)).text_color(c(ink3())).child("\u{203a}"))
+                            .child(div().flex_none().px(px(5.0)).flex().items_center().child(icon("chevron-right", 12.0, c(ink3()))))
                             .child(text(ROW, ink()).truncate().child(name)),
                         None => div()
                             .flex()

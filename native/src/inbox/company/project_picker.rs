@@ -123,10 +123,7 @@ impl Inbox {
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_size(px(16.0))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(c(ink3()))
-                .child("+"),
+                .child(icon("plus", 15.0, c(ink3()))),
         );
 
         rail.into_any_element()
@@ -181,7 +178,7 @@ impl Inbox {
                     )
                     .child(text(META, ink3()).truncate().child(sub)),
             )
-            .child(text(META, ink3()).flex_none().child(if open { "^" } else { "v" }));
+            .child(icon(if open { "chevron-up" } else { "chevron-down" }, 13.0, c(ink3())));
 
         let mut wrap = div()
             .flex()
@@ -231,14 +228,16 @@ impl Inbox {
                                     div()
                                         .id(SharedString::from(format!("co-proj-rm-{idx}")))
                                         .cursor_pointer()
-                                        .px(px(5.0))
-                                        .py(px(1.0))
+                                        .size(px(20.0))
                                         .rounded(px(5.0))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
                                         .tooltip(tip("Close project from rail (keeps saved team data on disk)"))
                                         .hover(|h| h.bg(danger_soft()))
                                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                                         .on_click(cx.listener(move |this, _, _, cx| this.co_close_project(&dir_rm, cx)))
-                                        .child(text(META, ink3()).child("x")),
+                                        .child(icon("x", 11.5, c(ink3()))),
                                 ),
                         ),
                 );

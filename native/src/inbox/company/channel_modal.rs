@@ -10,6 +10,7 @@ use crate::company::channels::ChannelDef;
 use crate::company::chat::ChatRoom;
 use crate::company::types::Rank;
 
+use super::chat_header::{co_room_header, header_identity_trigger};
 use super::look::*;
 use super::model::OfficeModel;
 use super::state::CenterView;
@@ -138,7 +139,11 @@ impl Inbox {
                         }
                         cx.notify();
                     }))
-                    .child(text(META, if checked { work() } else { ink2() }).child(if checked { format!("✓ {label}") } else { label })),
+                    .flex()
+                    .items_center()
+                    .gap(px(4.0))
+                    .when(checked, |d| d.child(icon("check", 11.0, c(work()))))
+                    .child(text(META, if checked { work() } else { ink2() }).child(label)),
             );
         }
         let err = self.company.channel_modal.error.clone();
@@ -235,56 +240,35 @@ impl Inbox {
             format!("{} · {} members", ch.topic, ch.members.len())
         };
 
-        let header = div()
-            .flex_none()
+        let identity = header_identity_trigger(
+            "co-ch-island",
+            "co-ch-hdr",
+            "Click to manage channel settings & members",
+            None,
+            format!("#{}", ch.name),
+            None,
+            Some(subtitle),
+            true,
+        )
+        .on_click(cx.listener(move |this, _, window, cx| this.co_toggle_manage_channel(&ch_click, window, cx)));
+        let right_controls = div()
             .flex()
             .items_center()
-            .gap(px(S2))
-            .h(px(52.0))
-            .px(px(S4))
-            .border_b_1()
-            .border_color(line())
-            .bg(c(ground()))
-            .child(div().w_0().flex_1().min_w_0())
-            .child(
-                div()
-                    .id("co-ch-island")
-                    .flex_none()
-                    .cursor_pointer()
-                    .px(px(14.0))
-                    .py(px(5.0))
-                    .rounded_full()
-                    .hover(|h| h.bg(white_at(0.06)))
-                    .on_click(cx.listener(move |this, _, window, cx| this.co_toggle_manage_channel(&ch_click, window, cx)))
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .child(text(ROW, ink()).font_weight(FontWeight::SEMIBOLD).child(format!("#{}", ch.name)))
-                    .child(text(META, ink3()).truncate().child(subtitle)),
-            )
-            .child(
-                div()
-                    .w_0()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .items_center()
-                    .justify_end()
-                    .gap(px(6.0))
-                    .when(pin_count > 0, |d| {
-                        d.child(button("co-ch-pins", format!("Pins ({pin_count})"), if !self.company.pins_hidden { Btn::Primary } else { Btn::Secondary }, true, false).on_click(
-                            cx.listener(|this, _, _, cx| {
-                                this.company.pins_hidden = !this.company.pins_hidden;
-                                cx.notify();
-                            }),
-                        ))
-                    })
-                    .child({
-                        let ch_m = ch.clone();
-                        button("co-ch-manage", if manage_open { "Done" } else { "Manage" }, if manage_open { Btn::Primary } else { Btn::Secondary }, true, false)
-                            .on_click(cx.listener(move |this, _, window, cx| this.co_toggle_manage_channel(&ch_m, window, cx)))
+            .gap(px(6.0))
+            .when(pin_count > 0, |d| {
+                d.child(button("co-ch-pins", format!("Pins ({pin_count})"), if !self.company.pins_hidden { Btn::Primary } else { Btn::Secondary }, true, false).on_click(
+                    cx.listener(|this, _, _, cx| {
+                        this.company.pins_hidden = !this.company.pins_hidden;
+                        cx.notify();
                     }),
-            );
+                ))
+            })
+            .child({
+                let ch_m = ch.clone();
+                button("co-ch-manage", if manage_open { "Done" } else { "Manage" }, if manage_open { Btn::Primary } else { Btn::Secondary }, true, false)
+                    .on_click(cx.listener(move |this, _, window, cx| this.co_toggle_manage_channel(&ch_m, window, cx)))
+            });
+        let header = co_room_header(false, identity, right_controls);
 
         let pins_strip = self.co_key_points_strip(&room_id, room, cx);
         let search_bar = self.co_search_bar(&room_id, msgs, cx);
@@ -346,7 +330,11 @@ impl Inbox {
                         let _ = this.co_engine(cx, |e, host| e.update_channel_members(host, &cid, next));
                         cx.notify();
                     }))
-                    .child(text(META, if in_ch { work() } else { ink2() }).child(if in_ch { format!("✓ {label}") } else { format!("+ {label}") })),
+                    .flex()
+                    .items_center()
+                    .gap(px(4.0))
+                    .child(icon(if in_ch { "check" } else { "plus" }, 11.0, c(if in_ch { work() } else { ink3() })))
+                    .child(text(META, if in_ch { work() } else { ink2() }).child(label)),
             );
         }
         let cid_save = ch.id.clone();

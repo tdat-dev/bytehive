@@ -75,7 +75,7 @@ impl Inbox {
             .justify_center()
             .tooltip(tip("Attach files or images (up to 6)"))
             .on_click(cx.listener(|this, _, window, cx| this.co_attach_files(window, cx)))
-            .child(text(ROW, if has_staged { work() } else { ink2() }).child("+"))
+            .child(icon("plus", 14.0, c(if has_staged { work() } else { ink2() })))
             .into_any_element();
 
         let ai_pill = self
@@ -219,13 +219,10 @@ impl Inbox {
             .items_center()
             .justify_center()
             .bg(if has_payload { c(cta_bg) } else { white_at(0.14) })
-            .text_size(px(16.0))
-            .font_weight(FontWeight::BOLD)
-            .text_color(c(if has_payload { cta_ink } else { ink2() }))
             .hover(move |h| if has_payload { h.bg(c(cta_bg).opacity(0.85)) } else { h.bg(white_at(0.22)) })
             .tooltip(tip(send_tip))
             .on_click(cx.listener(|this, _, window, cx| this.co_submit_composer(window, cx)))
-            .child("\u{2191}")
+            .child(icon("arrow-up", 15.5, c(if has_payload { cta_ink } else { ink2() })))
             .into_any_element()
     }
 }

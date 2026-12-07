@@ -327,12 +327,15 @@ impl Inbox {
                         div()
                             .id(SharedString::from(format!("co-kb-del-{tid}")))
                             .cursor_pointer()
-                            .px(px(5.0))
+                            .size(px(20.0))
                             .rounded(px(5.0))
+                            .flex()
+                            .items_center()
+                            .justify_center()
                             .hover(|h| h.bg(danger_soft()))
                             .tooltip(tip("Delete task"))
                             .on_click(cx.listener(move |this, _, _, cx| this.co_delete_task(&tid_del, cx)))
-                            .child(text(META, ink3()).child("×")),
+                            .child(icon("x", 12.0, c(ink3()))),
                     ),
             )
             .child(text(ROW, ink()).font_weight(FontWeight::MEDIUM).child(t.title.clone()))

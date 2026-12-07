@@ -153,14 +153,14 @@ impl Inbox {
         let seed_model = active_model.map(str::to_string);
         div()
             .id(id).cursor_pointer().flex().items_center().gap(px(5.0))
-            .h(px(26.0)).pl(px(6.0)).pr(px(9.0)).max_w(px(270.0)).rounded_full()
+            .h(px(26.0)).pl(px(6.0)).pr(px(7.0)).max_w(px(270.0)).rounded_full()
             .bg(if open { white_at(0.14) } else { white_at(0.06) })
             .shadow(vec![ring(if open { line_control() } else { line() })])
             .hover(|h| h.bg(white_at(0.12)))
             .on_click(cx.listener(move |this, _, window, cx| this.co_toggle_ai_picker(picker_key, seed_model.as_deref(), window, cx)))
             .child(self.mark(prog, 14.0, 3.5))
             .child(div().min_w_0().overflow_hidden().child(text(META, if open { ink() } else { ink2() }).font_weight(FontWeight::MEDIUM).truncate().child(badge)))
-            .child(text(META, ink3()).child(if open { "\u{25b4}" } else { "\u{25be}" }))
+            .child(icon(if open { "chevron-up" } else { "chevron-down" }, 12.0, c(if open { ink2() } else { ink3() })))
     }
 
     /// Antigravity-style compact vertical popover: header + single-row Engine tabs ->
@@ -195,10 +195,10 @@ impl Inbox {
     fn co_picker_header(&self, id_prefix: &'static str, cx: &mut Context<Self>) -> Div {
         div().flex().items_center().justify_between().px(px(4.0))
             .child(div().text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(c(ink3())).child("MODEL"))
-            .child(div().id(SharedString::from(format!("{id_prefix}-close"))).cursor_pointer().size(px(20.0)).rounded(px(5.0))
-                .flex().items_center().justify_center().hover(|h| h.bg(white_at(0.08))).tooltip(tip("Close (Esc)"))
+            .child(div().id(SharedString::from(format!("{id_prefix}-close"))).cursor_pointer().size(px(20.0)).rounded(px(6.0))
+                .flex().items_center().justify_center().hover(|h| h.bg(white_at(0.09))).tooltip(tip("Close (Esc)"))
                 .on_click(cx.listener(|this, _, _, cx| { this.co_close_ai_picker(); cx.notify(); }))
-                .child(text(META, ink3()).child("\u{00d7}")))
+                .child(icon("x", 12.0, c(ink3()))))
     }
 
     fn co_picker_engine_tabs(&self, id_prefix: &'static str, active_cli: &str, active_id: &str, target: &PickerTarget, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -257,7 +257,7 @@ impl Inbox {
                     }))
                     .child(div().flex_1().min_w_0().flex().items_center().gap(px(6.0))
                         .child(div().w(px(14.0)).flex_none().flex().items_center().justify_center()
-                            .text_size(px(12.0)).font_weight(FontWeight::BOLD).text_color(c(work())).child(if on { "\u{2713}" } else { "" }))
+                            .when(on, |d| d.child(icon("check", 12.5, c(work())))))
                         .child(div().flex_1().min_w_0().truncate().text_size(px(12.5))
                             .font_weight(if on { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
                             .text_color(c(if on { ink() } else { ink2() })).child(choice.label)))
@@ -311,6 +311,7 @@ impl Inbox {
         let show_apply_all = matches!(target, PickerTarget::Person { show_apply_all: true, .. });
         let toggle_row = div().flex().items_center().justify_between().gap(px(6.0))
             .child(div().id(SharedString::from(format!("{id_prefix}-custom-toggle"))).cursor_pointer().px(px(6.0)).py(px(3.0)).rounded(px(6.0))
+                .flex().items_center().gap(px(4.0))
                 .text_size(px(11.5)).font_weight(FontWeight::MEDIUM).text_color(c(ink3()))
                 .hover(|h| h.bg(white_at(0.07)).text_color(c(ink())))
                 .on_click(cx.listener(|this, _, window, cx| {
@@ -320,7 +321,8 @@ impl Inbox {
                     }
                     cx.notify();
                 }))
-                .child(if custom_open { "- Custom model ID" } else { "+ Custom model ID" }))
+                .child(icon(if custom_open { "chevron-down" } else { "chevron-right" }, 11.5, c(ink3())))
+                .child("Custom model ID"))
             .when(show_apply_all, |row| {
                 let (apply_cli, apply_m, apply_e) = (active_id.to_string(), eff_model.map(str::to_string), eff_effort.map(str::to_string));
                 let badge = CliModelCatalog::format_engine_badge(&apply_cli, apply_m.as_deref(), apply_e.as_deref());

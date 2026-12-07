@@ -200,70 +200,85 @@ impl Inbox {
         Some(
             div()
                 .flex_none()
-                .px(px(S4))
+                .px(px(S6))
                 .py(px(7.0))
                 .border_b_1()
                 .border_color(line())
                 .bg(c(chrome()))
-                .flex()
-                .items_center()
-                .flex_wrap()
-                .gap(px(8.0))
                 .child(
                     div()
-                        .flex_1()
-                        .min_w(px(180.0))
-                        .px(px(8.0))
-                        .py(px(3.0))
-                        .rounded(px(8.0))
-                        .bg(c(ground()))
-                        .shadow(vec![ring(line_control())])
-                        .child(Input::new(input).appearance(false).with_size(px(13.0 / 0.875))),
-                )
-                .child(pills)
-                .child(text(META, ink3()).child(count_label))
-                .child(
-                    div()
-                        .id("co-sf-prev")
-                        .cursor_pointer()
-                        .px(px(7.0))
-                        .py(px(2.0))
-                        .rounded(px(6.0))
-                        .bg(white_at(0.06))
-                        .hover(|h| h.bg(white_at(0.13)))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if let Some(prev) = this.company.chat_search.step_index(m_prev.len(), false) {
-                                this.co_jump_to_msg(&rid_prev, m_prev[prev], cx);
-                            }
-                        }))
-                        .child(text(META, ink2()).child("↑")),
-                )
-                .child(
-                    div()
-                        .id("co-sf-next")
-                        .cursor_pointer()
-                        .px(px(7.0))
-                        .py(px(2.0))
-                        .rounded(px(6.0))
-                        .bg(white_at(0.06))
-                        .hover(|h| h.bg(white_at(0.13)))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if let Some(next) = this.company.chat_search.step_index(m_next.len(), true) {
-                                this.co_jump_to_msg(&rid_next, m_next[next], cx);
-                            }
-                        }))
-                        .child(text(META, ink2()).child("↓")),
-                )
-                .child(
-                    div()
-                        .id("co-sf-close")
-                        .cursor_pointer()
-                        .px(px(6.0))
-                        .py(px(2.0))
-                        .rounded(px(6.0))
-                        .hover(|h| h.bg(white_at(0.10)))
-                        .on_click(cx.listener(|this, _, _, cx| this.co_close_search(cx)))
-                        .child(text(META, ink3()).child("×")),
+                        .w_full()
+                        .max_w(px(CHAT_COL_W))
+                        .mx_auto()
+                        .flex()
+                        .items_center()
+                        .flex_wrap()
+                        .gap(px(8.0))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(180.0))
+                                .px(px(8.0))
+                                .py(px(3.0))
+                                .rounded(px(8.0))
+                                .bg(c(ground()))
+                                .shadow(vec![ring(line_control())])
+                                .child(Input::new(input).appearance(false).with_size(px(13.0 / 0.875))),
+                        )
+                        .child(pills)
+                        .child(text(META, ink3()).child(count_label))
+                        .child(
+                            div()
+                                .id("co-sf-prev")
+                                .cursor_pointer()
+                                .size(px(24.0))
+                                .rounded(px(6.0))
+                                .bg(white_at(0.06))
+                                .hover(|h| h.bg(white_at(0.13)))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .tooltip(tip("Previous match (Shift+Enter)"))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    if let Some(prev) = this.company.chat_search.step_index(m_prev.len(), false) {
+                                        this.co_jump_to_msg(&rid_prev, m_prev[prev], cx);
+                                    }
+                                }))
+                                .child(icon("chevron-up", 13.0, c(ink2()))),
+                        )
+                        .child(
+                            div()
+                                .id("co-sf-next")
+                                .cursor_pointer()
+                                .size(px(24.0))
+                                .rounded(px(6.0))
+                                .bg(white_at(0.06))
+                                .hover(|h| h.bg(white_at(0.13)))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .tooltip(tip("Next match (Enter)"))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    if let Some(next) = this.company.chat_search.step_index(m_next.len(), true) {
+                                        this.co_jump_to_msg(&rid_next, m_next[next], cx);
+                                    }
+                                }))
+                                .child(icon("chevron-down", 13.0, c(ink2()))),
+                        )
+                        .child(
+                            div()
+                                .id("co-sf-close")
+                                .cursor_pointer()
+                                .size(px(24.0))
+                                .rounded(px(6.0))
+                                .hover(|h| h.bg(white_at(0.10)))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .tooltip(tip("Close search (Esc)"))
+                                .on_click(cx.listener(|this, _, _, cx| this.co_close_search(cx)))
+                                .child(icon("x", 13.0, c(ink3()))),
+                        ),
                 ),
         )
     }

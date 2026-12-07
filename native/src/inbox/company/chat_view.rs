@@ -17,6 +17,7 @@ use crate::company::chat::{ChatMessage, ChatRoom, KeyPoint, KeyPointKind, missio
 use crate::company::mission::MissionState;
 use crate::company::types::FOUNDER_ID;
 
+use super::chat_header::{co_room_header, header_identity_trigger, max_presence_avatars};
 use super::look::*;
 use super::model::{OfficeModel, OfficePerson};
 use super::state::{CenterView, ComposerMode, RightPanel};
@@ -187,51 +188,57 @@ impl Inbox {
         Some(
             div()
                 .flex_none()
-                .px(px(S4))
+                .px(px(S6))
                 .py(px(6.0))
                 .border_b_1()
                 .border_color(line())
                 .bg(c(chrome()))
-                .flex()
-                .flex_col()
-                .gap(px(4.0))
                 .child(
                     div()
+                        .w_full()
+                        .max_w(px(CHAT_COL_W))
+                        .mx_auto()
                         .flex()
-                        .items_center()
-                        .justify_between()
-                        .child(text(META, honey()).font_weight(FontWeight::SEMIBOLD).child(format!("PINNED KEY POINTS ({}/{cap})", active.len())))
+                        .flex_col()
+                        .gap(px(4.0))
                         .child(
                             div()
                                 .flex()
                                 .items_center()
-                                .gap(px(10.0))
+                                .justify_between()
+                                .child(text(META, honey()).font_weight(FontWeight::SEMIBOLD).child(format!("PINNED KEY POINTS ({}/{cap})", active.len())))
                                 .child(
                                     div()
-                                        .id("co-kp-unpin-all")
-                                        .cursor_pointer()
-                                        .px(px(7.0))
-                                        .py(px(1.5))
-                                        .rounded(px(6.0))
-                                        .bg(white_at(0.06))
-                                        .hover(|h| h.bg(danger_soft()))
-                                        .tooltip(tip("Resolve and clear all active pins in this room"))
-                                        .on_click(cx.listener(move |this, _, _, cx| this.co_resolve_all_pins(&rid_all, cx)))
-                                        .child(text(META, ink2()).child("Unpin all")),
-                                )
-                                .child(
-                                    div()
-                                        .id("co-kp-hide")
-                                        .cursor_pointer()
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.company.pins_hidden = true;
-                                            cx.notify();
-                                        }))
-                                        .child(text(META, ink3()).child("Hide")),
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(10.0))
+                                        .child(
+                                            div()
+                                                .id("co-kp-unpin-all")
+                                                .cursor_pointer()
+                                                .px(px(7.0))
+                                                .py(px(1.5))
+                                                .rounded(px(6.0))
+                                                .bg(white_at(0.06))
+                                                .hover(|h| h.bg(danger_soft()))
+                                                .tooltip(tip("Resolve and clear all active pins in this room"))
+                                                .on_click(cx.listener(move |this, _, _, cx| this.co_resolve_all_pins(&rid_all, cx)))
+                                                .child(text(META, ink2()).child("Unpin all")),
+                                        )
+                                        .child(
+                                            div()
+                                                .id("co-kp-hide")
+                                                .cursor_pointer()
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.company.pins_hidden = true;
+                                                    cx.notify();
+                                                }))
+                                                .child(text(META, ink3()).child("Hide")),
+                                        ),
                                 ),
-                        ),
-                )
-                .child(items),
+                        )
+                        .child(items),
+                ),
         )
     }
 
@@ -681,6 +688,7 @@ impl Inbox {
         floor_id: &str,
         m: &OfficeModel,
         rooms: &BTreeMap<String, ChatRoom>,
+        compact: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let floor = m.floors.iter().find(|f| f.id == floor_id);
@@ -691,70 +699,42 @@ impl Inbox {
         let member_count = m.everyone().count();
         let member_label = if member_count == 1 { "1 member".to_string() } else { format!("{member_count} members") };
 
-        let header = div()
-            .flex_none()
+        let identity = header_identity_trigger(
+            "co-proj-island",
+            "co-proj-hdr",
+            "Click to toggle group details & decisions",
+            None,
+            format!("#{floor_name}"),
+            None,
+            Some(format!("{member_label} · Project Group")),
+            true,
+        )
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.company.right_open = !this.company.right_open;
+            cx.notify();
+        }));
+        let pres_cap = max_presence_avatars(compact, self.co_right_visible(m));
+        let right_controls = div()
             .flex()
             .items_center()
-            .gap(px(S2))
-            .h(px(52.0))
-            .px(px(S4))
-            .border_b_1()
-            .border_color(line())
-            .bg(c(ground()))
-            .child(div().w_0().flex_1().min_w_0())
-            .child(
-                div()
-                    .id("co-proj-island")
-                    .flex_none()
-                    .cursor_pointer()
-                    .px(px(14.0))
-                    .py(px(5.0))
-                    .rounded_full()
-                    .hover(|h| h.bg(white_at(0.06)))
-                    .tooltip(tip("Click to toggle group details & decisions"))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.company.right_open = !this.company.right_open;
-                        cx.notify();
-                    }))
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(4.0))
-                            .child(text(ROW, ink()).font_weight(FontWeight::SEMIBOLD).child(format!("#{floor_name}")))
-                            .child(text(META, ink3()).child("\u{203a}")),
+            .gap(px(6.0))
+            .child(self.co_presence_strip(m, pres_cap, cx))
+            .when(pin_count > 0, |d| {
+                d.child(
+                    button(
+                        "co-proj-pins-btn",
+                        format!("Pins ({pin_count})"),
+                        if !self.company.pins_hidden { Btn::Primary } else { Btn::Secondary },
+                        true,
+                        false,
                     )
-                    .child(text(META, ink3()).child(format!("{member_label} · Project Group"))),
-            )
-            .child(
-                div()
-                    .w_0()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .items_center()
-                    .justify_end()
-                    .gap(px(6.0))
-                    .child(self.co_presence_strip(m, cx))
-                    .when(pin_count > 0, |d| {
-                        d.child(
-                            button(
-                                "co-proj-pins-btn",
-                                format!("Pins ({pin_count})"),
-                                if !self.company.pins_hidden { Btn::Primary } else { Btn::Secondary },
-                                true,
-                                false,
-                            )
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.company.pins_hidden = !this.company.pins_hidden;
-                                cx.notify();
-                            })),
-                        )
-                    }),
-            );
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.company.pins_hidden = !this.company.pins_hidden;
+                        cx.notify();
+                    })),
+                )
+            });
+        let header = co_room_header(false, identity, right_controls);
 
         let pins_strip = self.co_key_points_strip(&room_id, room, cx);
         let msgs = room.map(|r| r.messages.as_slice()).unwrap_or(&[]);

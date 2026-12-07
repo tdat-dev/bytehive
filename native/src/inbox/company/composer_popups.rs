@@ -374,7 +374,8 @@ impl Inbox {
                     .when(on, |d| d.bg(c(review()).opacity(0.2)).shadow(vec![ring(c(review()).opacity(0.55))]))
                     .when(!on, |d| d.bg(white_at(0.06)).hover(|h| h.bg(white_at(0.11))))
                     .on_click(cx.listener(move |this, _, _, cx| this.co_toggle_composer_tag(tag_val, cx)))
-                    .child(text(META, if on { review() } else { ink2() }).child(if on { format!("✓ {tag_val}") } else { tag_val.to_string() })),
+                    .when(on, |d| d.child(icon("check", 11.0, c(review()))))
+                    .child(text(META, if on { review() } else { ink2() }).child(tag_val)),
             );
         }
 
@@ -475,14 +476,18 @@ impl Inbox {
                 div()
                     .id(close_id)
                     .cursor_pointer()
-                    .px(px(5.0))
+                    .size(px(20.0))
                     .rounded(px(6.0))
-                    .hover(|h| h.bg(white_at(0.08)))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .hover(|h| h.bg(white_at(0.09)))
+                    .tooltip(tip("Close (Esc)"))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.company.composer_popup = None;
                         cx.notify();
                     }))
-                    .child(text(META, ink3()).child("Esc")),
+                    .child(icon("x", 12.0, c(ink3()))),
             )
             .into_any_element()
     }

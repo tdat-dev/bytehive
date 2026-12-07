@@ -278,11 +278,11 @@ impl Inbox {
 
         let show_pill = unread > 0 || scrolled_up;
         let pill_label = if unread == 1 {
-            "↓ 1 new message".to_string()
+            "1 new message".to_string()
         } else if unread > 1 {
-            format!("↓ {unread} new messages")
+            format!("{unread} new messages")
         } else {
-            "↓ Jump to latest".to_string()
+            "Jump to latest".to_string()
         };
 
         let mut wrap = div().relative().flex_1().min_h_0().child(scroll);
@@ -300,7 +300,10 @@ impl Inbox {
                         div()
                             .id(SharedString::from(format!("co-jump-btm-{scroll_id}")))
                             .cursor_pointer()
-                            .px(px(13.0))
+                            .flex()
+                            .items_center()
+                            .gap(px(5.0))
+                            .px(px(12.0))
                             .py(px(5.0))
                             .rounded_full()
                             .bg(c(raised()))
@@ -310,6 +313,7 @@ impl Inbox {
                                 this.company.chat_scroll.borrow_mut().jump_to_bottom(&rid_jump);
                                 cx.notify();
                             }))
+                            .child(icon("arrow-down", 12.5, c(tone)))
                             .child(text(META, tone).font_weight(FontWeight::SEMIBOLD).child(pill_label)),
                     ),
             );

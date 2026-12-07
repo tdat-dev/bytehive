@@ -36,10 +36,17 @@ fn step_tone(kind: StepKind, status: StepStatus) -> u32 {
 
 pub(super) fn render_step_row(step: &ActivityStep) -> Div {
     let tone = step_tone(step.kind, step.status);
-    let (glyph, glyph_tone) = match step.status {
-        StepStatus::Running => ("●", honey()),
-        StepStatus::Done => ("✓", work()),
-        StepStatus::Failed => ("×", danger()),
+    let status_el: AnyElement = match step.status {
+        StepStatus::Running => div()
+            .flex_none()
+            .size(px(12.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(div().size(px(5.5)).rounded_full().bg(c(honey())))
+            .into_any_element(),
+        StepStatus::Done => icon("check", 11.5, c(work())).into_any_element(),
+        StepStatus::Failed => icon("x", 11.5, c(danger())).into_any_element(),
     };
     div()
         .w_full()
@@ -48,7 +55,7 @@ pub(super) fn render_step_row(step: &ActivityStep) -> Div {
         .flex()
         .items_center()
         .gap(px(6.0))
-        .child(div().flex_none().font_family("Geist Mono").text_size(px(11.0)).line_height(px(16.0)).text_color(c(glyph_tone)).child(glyph))
+        .child(status_el)
         .child(
             div()
                 .flex_none()
@@ -105,19 +112,23 @@ pub(super) fn render_activity_body(
         }
         if total > DEFAULT_VISIBLE_STEPS {
             let st_key = format!("st:{id_key}");
-            let label = if expanded_steps { "Show fewer ▴".to_string() } else { format!("Show all {total} steps ▾") };
+            let label = if expanded_steps { "Show fewer".to_string() } else { format!("Show all {total} steps") };
             list = list.child(
                 div()
                     .id(SharedString::from(format!("co-st-tog-{id_key}")))
                     .cursor_pointer()
                     .pt(px(1.0))
+                    .flex()
+                    .items_center()
+                    .gap(px(4.0))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if !this.company.expanded_traces.remove(&st_key) {
                             this.company.expanded_traces.insert(st_key.clone());
                         }
                         cx.notify();
                     }))
-                    .child(text(META, review()).child(label)),
+                    .child(text(META, review()).child(label))
+                    .child(icon(if expanded_steps { "chevron-up" } else { "chevron-down" }, 11.5, c(review()))),
             );
         }
         body = body.child(list);
@@ -140,11 +151,15 @@ pub(super) fn render_activity_body(
                 div()
                     .id(SharedString::from(format!("co-th-tog-{id_key}")))
                     .cursor_pointer()
+                    .flex()
+                    .items_center()
+                    .gap(px(4.0))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.company.expanded_traces.remove(&th_key);
                         cx.notify();
                     }))
-                    .child(text(META, ink3()).child("Show thought ▸")),
+                    .child(text(META, ink3()).child("Show thought"))
+                    .child(icon("chevron-right", 11.5, c(ink3()))),
             );
         } else {
             thought_box = thought_box.child(
@@ -180,7 +195,6 @@ pub(in crate::inbox::company) fn render_persisted_accordion(
     let expanded = this.company.expanded_traces.contains(&key);
     let summary = act.summary_label();
     let toggle_key = key.clone();
-    let arrow = if expanded { "▾" } else { "▸" };
 
     let mut wrap = div()
         .w_full()
@@ -210,7 +224,7 @@ pub(in crate::inbox::company) fn render_persisted_accordion(
                 }))
                 .child(text(META, honey()).child("✦"))
                 .child(text(META, ink2()).font_weight(FontWeight::MEDIUM).child(summary))
-                .child(text(META, ink3()).child(arrow)),
+                .child(icon(if expanded { "chevron-down" } else { "chevron-right" }, 12.0, c(ink3()))),
         );
 
     if expanded {

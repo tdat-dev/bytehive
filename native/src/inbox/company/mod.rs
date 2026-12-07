@@ -6,6 +6,7 @@ mod activity;
 mod channel_modal;
 mod chat_actions;
 mod chat_cards;
+mod chat_header;
 mod chat_media;
 mod chat_menu;
 mod chat_scroll;
