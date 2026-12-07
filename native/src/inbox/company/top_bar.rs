@@ -140,45 +140,58 @@ impl Inbox {
             .flex()
             .items_center()
             .justify_end()
-            .gap(px(8.0))
+            .gap(px(4.0))
             .child(
                 div()
                     .id("co-toggle-theme")
+                    .group("co-tb-theme")
                     .occlude()
                     .cursor_pointer()
+                    .size(px(28.0))
+                    .rounded(px(8.0))
                     .flex()
                     .items_center()
-                    .gap(px(5.0))
-                    .h(px(28.0))
-                    .px(px(10.0))
-                    .rounded_full()
-                    .bg(white_at(0.06))
-                    .hover(|h| h.bg(white_at(0.12)))
-                    .tooltip(tip(if dark { "Switch to Grok Bot Light Mode" } else { "Switch to Grok Bot Dark Mode" }))
+                    .justify_center()
+                    .hover(|h| h.bg(white_at(0.08)))
+                    .tooltip(tip(if dark { "Switch to Light mode" } else { "Switch to Dark mode" }))
                     .on_click(cx.listener(|this, _, _, cx| this.co_toggle_dark_mode(cx)))
-                    .child(text(META, ink2()).child(if dark { "Dark" } else { "Light" })),
+                    .child(
+                        svg()
+                            .path(if dark { "icons/sun.svg" } else { "icons/moon.svg" })
+                            .size(px(14.5))
+                            .flex_none()
+                            .text_color(c(ink2()))
+                            .group_hover("co-tb-theme", |s| s.text_color(c(ink()))),
+                    ),
             )
             .when(active_tab == TeamTab::Workspace, |d| {
+                let details_tip = if needs > 0 {
+                    format!("Toggle Details ({needs} pending)")
+                } else {
+                    "Toggle Details".to_string()
+                };
                 d.child(
                     div()
                         .id("co-bar-decisions")
+                        .group("co-tb-details")
                         .occlude()
                         .cursor_pointer()
                         .flex()
                         .items_center()
-                        .gap(px(6.0))
+                        .justify_center()
                         .h(px(28.0))
-                        .px(px(11.0))
-                        .rounded_full()
+                        .when(needs == 0, |b| b.w(px(28.0)))
+                        .when(needs > 0, |b| b.px(px(8.0)).gap(px(5.0)))
+                        .rounded(px(8.0))
                         .bg(if needs > 0 {
-                            c(honey()).opacity(0.16)
+                            c(honey()).opacity(0.14)
                         } else if right_on {
-                            white_at(0.11)
+                            white_at(0.09)
                         } else {
-                            white_at(0.06)
+                            white_at(0.0)
                         })
-                        .hover(|h| h.bg(white_at(0.12)))
-                        .tooltip(tip("Toggle Info & Decisions pane"))
+                        .hover(|h| h.bg(if needs > 0 { c(honey()).opacity(0.22) } else { white_at(0.08) }))
+                        .tooltip(tip(details_tip))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.company.right_open = !this.company.right_open;
                             if !this.company.right_open {
@@ -186,8 +199,17 @@ impl Inbox {
                             }
                             cx.notify();
                         }))
-                        .when(needs > 0, |pill| pill.child(div().size(px(6.5)).rounded_full().bg(c(honey()))))
-                        .child(text(META, if needs > 0 { honey() } else { ink2() }).child(if needs > 0 { format!("{needs} pending") } else { "Details".into() })),
+                        .child(
+                            svg()
+                                .path("icons/panel-right.svg")
+                                .size(px(14.5))
+                                .flex_none()
+                                .text_color(c(if needs > 0 { honey() } else if right_on { ink() } else { ink2() }))
+                                .group_hover("co-tb-details", |s| s.text_color(c(if needs > 0 { honey() } else { ink() }))),
+                        )
+                        .when(needs > 0, |pill| {
+                            pill.child(text(META, honey()).font_weight(FontWeight::SEMIBOLD).child(format!("{needs}")))
+                        }),
                 )
             });
 

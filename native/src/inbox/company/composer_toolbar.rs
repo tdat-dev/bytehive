@@ -12,12 +12,15 @@ use super::state::{CenterView, ComposerMode, ComposerPopup};
 use super::workspace::ai_label;
 use super::*;
 
-fn tool_btn(id: &'static str, label: String, active: bool, tip_str: &'static str) -> Stateful<Div> {
+fn tools_icon_btn(id: &'static str, active_opts: usize, active: bool, tip_str: &'static str) -> Stateful<Div> {
+    let tone = if active { review() } else { ink2() };
     div()
         .id(id)
+        .group("co-cmp-tools-g")
         .cursor_pointer()
         .h(px(26.0))
-        .px(px(9.0))
+        .when(active_opts == 0, |d| d.w(px(26.0)))
+        .when(active_opts > 0, |d| d.px(px(8.0)).gap(px(4.0)))
         .rounded_full()
         .flex()
         .items_center()
@@ -26,7 +29,17 @@ fn tool_btn(id: &'static str, label: String, active: bool, tip_str: &'static str
         .when(active, |d| d.shadow(vec![ring(c(review()).opacity(0.45))]))
         .hover(|h| h.bg(white_at(0.12)))
         .tooltip(tip(tip_str))
-        .child(text(META, if active { review() } else { ink2() }).font_weight(FontWeight::MEDIUM).child(label))
+        .child(
+            svg()
+                .path("icons/sliders-horizontal.svg")
+                .size(px(13.5))
+                .flex_none()
+                .text_color(c(tone))
+                .group_hover("co-cmp-tools-g", move |s| s.text_color(c(if active { review() } else { ink() }))),
+        )
+        .when(active_opts > 0, |d| {
+            d.child(text(META, tone).font_weight(FontWeight::SEMIBOLD).child(format!("{active_opts}")))
+        })
 }
 
 impl Inbox {
@@ -57,11 +70,6 @@ impl Inbox {
         let active_opts = self.company.composer_tags.len()
             + usize::from(ctx.mode != ComposerMode::Chat)
             + usize::from(self.company.pin_next.is_some());
-        let tools_label = if active_opts == 0 {
-            "Tools".to_string()
-        } else {
-            format!("Tools ({active_opts})")
-        };
 
         let attach_btn = div()
             .id("co-cmp-attach")
@@ -89,11 +97,11 @@ impl Inbox {
             )
             .into_any_element();
 
-        let tools_btn = tool_btn(
+        let tools_btn = tools_icon_btn(
             "co-cmp-tools",
-            tools_label,
+            active_opts,
             ctx.active_popup == Some(ComposerPopup::Tools) || active_opts > 0,
-            "Mode (Chat/Mission/1 AI), Pin, response style & MCP tools",
+            "Tools, mode (Chat/Mission/1 AI), Pin & MCP options",
         )
         .on_click(cx.listener(|this, _, _, cx| {
             this.co_close_ai_picker();
@@ -186,13 +194,10 @@ impl Inbox {
                 .items_center()
                 .justify_center()
                 .bg(c(danger()))
-                .text_size(px(12.0))
-                .font_weight(FontWeight::BOLD)
-                .text_color(c(0xffffff))
                 .hover(|h| h.bg(c(danger()).opacity(0.85)))
                 .tooltip(tip("Stop active agent turn"))
                 .on_click(cx.listener(|this, _, _, cx| this.co_stop_active_agent(cx)))
-                .child("\u{25a0}")
+                .child(div().size(px(10.0)).rounded(px(2.0)).bg(c(0xffffff)))
                 .into_any_element();
         }
 

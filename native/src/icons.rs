@@ -49,7 +49,16 @@ icons!(
     "arrow-up",
     "arrow-down",
     "panel-left",
+    "panel-right",
     "plus",
+    "sun",
+    "moon",
+    "copy",
+    "reply",
+    "pin",
+    "user-plus",
+    "hash",
+    "sliders-horizontal",
     "diamond",
     "dots",
     "focus",
@@ -84,5 +93,41 @@ impl AssetSource for Icons {
 
     fn list(&self, _: &str) -> Result<Vec<SharedString>> {
         Ok(ICONS.iter().map(|(name, _)| SharedString::from(*name)).collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Icons;
+    use gpui_kit::AssetSource;
+
+    #[test]
+    fn workspace_chrome_svg_icons_are_embedded_and_valid() {
+        let required = [
+            "sun",
+            "moon",
+            "panel-left",
+            "panel-right",
+            "copy",
+            "reply",
+            "pin",
+            "kb-trash",
+            "check",
+            "plus",
+            "user-plus",
+            "hash",
+            "sliders-horizontal",
+            "arrow-up",
+            "ellipsis",
+            "search",
+            "sessions",
+            "settings",
+        ];
+        for name in required {
+            let path = format!("icons/{name}.svg");
+            let bytes = Icons.load(&path).expect("asset lookup").unwrap_or_else(|| panic!("missing icon: {path}"));
+            let text = std::str::from_utf8(&bytes).expect("utf8 svg");
+            assert!(text.contains("<svg"), "invalid svg payload for {path}");
+        }
     }
 }

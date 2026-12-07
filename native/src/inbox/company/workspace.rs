@@ -18,7 +18,7 @@ use crate::company::mission::{MissionStage, MissionState, StageStatus};
 use crate::company::types::{FOUNDER_ID, Rank, RoleDef};
 
 use super::chat_header::{co_room_header, header_identity_trigger, header_more_button, max_presence_avatars};
-use super::chat_view::{co_typing_dots, mission_has_room_msgs};
+use super::chat_view::{co_typing_dots, mission_has_room_msgs, msg_action_icon};
 use super::look::*;
 use super::model::{OfficeModel, OfficePerson, OfficeState};
 use super::model_picker::PickerTarget;
@@ -439,9 +439,31 @@ impl Inbox {
                     .px(px(8.0))
                     .pb(px(2.0))
                     .child(text(META, ink3()).font_weight(FontWeight::MEDIUM).child("Channels"))
-                    .child(button("co-new-channel-btn", "+ New", Btn::Secondary, true, false).on_click(cx.listener(|this, _, window, cx| {
-                        this.co_open_create_channel(window, cx);
-                    }))),
+                    .child(
+                        div()
+                            .id("co-new-channel-btn")
+                            .group("co-sb-new-ch")
+                            .cursor_pointer()
+                            .flex_none()
+                            .size(px(22.0))
+                            .rounded(px(6.0))
+                            .hover(|h| h.bg(white_at(0.08)))
+                            .tooltip(tip("New channel"))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.co_open_create_channel(window, cx);
+                            }))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(
+                                svg()
+                                    .path("icons/plus.svg")
+                                    .size(px(13.5))
+                                    .flex_none()
+                                    .text_color(c(ink3()))
+                                    .group_hover("co-sb-new-ch", |s| s.text_color(c(ink()))),
+                            ),
+                    ),
             )
             .child(
                 div()
@@ -476,7 +498,7 @@ impl Inbox {
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .child(text(ROW, honey()).child("#")),
+                                    .child(icon("hash", 14.0, c(honey()))),
                             )
                             .child(text(ROW, if hq_selected || hq_unread > 0 { ink() } else { ink2() }).truncate().child("team-hq")),
                     )
@@ -531,7 +553,7 @@ impl Inbox {
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .child(text(ROW, work()).child("#")),
+                                    .child(icon("hash", 14.0, c(work()))),
                             )
                             .child(text(ROW, if selected || punread > 0 { ink() } else { ink2() }).truncate().child(fl.name.clone())),
                     )
@@ -586,7 +608,7 @@ impl Inbox {
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .child(text(ROW, review()).child("#")),
+                                    .child(icon("hash", 14.0, c(review()))),
                             )
                             .child(text(ROW, if selected || cunread > 0 { ink() } else { ink2() }).truncate().child(ch.name.clone())),
                     )
@@ -644,7 +666,7 @@ impl Inbox {
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .child(text(ROW, ink3()).child("#")),
+                                    .child(icon("hash", 14.0, c(ink3()))),
                             )
                             .child(text(ROW, if selected || munread > 0 { ink() } else { ink2() }).truncate().child(slug)),
                     )
@@ -666,11 +688,34 @@ impl Inbox {
                 .px(px(8.0))
                 .pb(px(2.0))
                 .child(text(META, ink3()).font_weight(FontWeight::MEDIUM).child("Direct Messages"))
-                .child(button("co-toggle-hire", if adding { "Done" } else { "+ Hire" }, Btn::Secondary, true, false).on_click(cx.listener(|this, _, _, cx| {
-                    this.company.adding_specialist = !this.company.adding_specialist;
-                    this.company.ai_picker = None;
-                    cx.notify();
-                }))),
+                .child(
+                    div()
+                        .id("co-toggle-hire")
+                        .group("co-sb-hire")
+                        .cursor_pointer()
+                        .flex_none()
+                        .size(px(22.0))
+                        .rounded(px(6.0))
+                        .bg(if adding { white_at(0.10) } else { white_at(0.0) })
+                        .hover(|h| h.bg(white_at(0.08)))
+                        .tooltip(tip(if adding { "Close hire panel" } else { "Hire specialist" }))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.company.adding_specialist = !this.company.adding_specialist;
+                            this.company.ai_picker = None;
+                            cx.notify();
+                        }))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(
+                            svg()
+                                .path(if adding { "icons/x.svg" } else { "icons/user-plus.svg" })
+                                .size(px(13.5))
+                                .flex_none()
+                                .text_color(c(if adding { ink() } else { ink3() }))
+                                .group_hover("co-sb-hire", |s| s.text_color(c(ink()))),
+                        ),
+                ),
         );
 
         if adding {
@@ -938,7 +983,7 @@ impl Inbox {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .child(text(ROW, ink3()).child("+")),
+                        .child(icon("plus", 14.0, c(ink3()))),
                 )
                 .child(text(META, ink2()).child("Ask 1 agent directly")),
         );
@@ -2043,28 +2088,30 @@ impl Inbox {
                             div()
                                 .flex()
                                 .items_center()
-                                .gap(px(6.0))
+                                .gap(px(2.0))
                                 .child(
-                                    div()
-                                        .id(SharedString::from(format!("co-cp-so-{solo_room_key}-{seq}")))
-                                        .cursor_pointer()
-                                        .px(px(6.0))
-                                        .py(px(1.0))
-                                        .rounded(px(5.0))
-                                        .hover(|h| h.bg(white_at(0.06)))
-                                        .on_click(cx.listener(move |this, _, _, cx| this.co_copy_text(ck.clone(), payload.clone(), cx)))
-                                        .child(text(META, if is_copied { work() } else { ink3() }).child(if is_copied { "Copied ✓" } else { "Copy" })),
+                                    msg_action_icon(
+                                        SharedString::from(format!("co-cp-so-{solo_room_key}-{seq}")),
+                                        format!("g-cp-so-{solo_room_key}-{seq}"),
+                                        if is_copied { "check" } else { "copy" },
+                                        if is_copied { work() } else { ink3() },
+                                        if is_copied { work() } else { ink() },
+                                        white_at(0.07),
+                                        if is_copied { "Copied" } else { "Copy message" },
+                                    )
+                                    .on_click(cx.listener(move |this, _, _, cx| this.co_copy_text(ck.clone(), payload.clone(), cx))),
                                 )
                                 .child(
-                                    div()
-                                        .id(SharedString::from(format!("co-del-so-{solo_room_key}-{seq}")))
-                                        .cursor_pointer()
-                                        .px(px(6.0))
-                                        .py(px(1.0))
-                                        .rounded(px(5.0))
-                                        .hover(|h| h.bg(danger_soft()))
-                                        .on_click(cx.listener(move |this, _, _, cx| this.co_delete_owner_msg(&rid_del, seq, cx)))
-                                        .child(text(META, ink3()).child("Delete")),
+                                    msg_action_icon(
+                                        SharedString::from(format!("co-del-so-{solo_room_key}-{seq}")),
+                                        format!("g-del-so-{solo_room_key}-{seq}"),
+                                        "kb-trash",
+                                        ink3(),
+                                        danger(),
+                                        danger_soft(),
+                                        "Delete message",
+                                    )
+                                    .on_click(cx.listener(move |this, _, _, cx| this.co_delete_owner_msg(&rid_del, seq, cx))),
                                 ),
                         ),
                 );
@@ -2123,15 +2170,16 @@ impl Inbox {
                             div()
                                 .pl(px(36.0))
                                 .child(
-                                    div()
-                                        .id(SharedString::from(format!("co-cp-sa-{solo_room_key}-{}", msg.seq)))
-                                        .cursor_pointer()
-                                        .px(px(6.0))
-                                        .py(px(1.0))
-                                        .rounded_full()
-                                        .hover(|h| h.bg(white_at(0.08)))
-                                        .on_click(cx.listener(move |this, _, _, cx| this.co_copy_text(ck.clone(), payload.clone(), cx)))
-                                        .child(text(META, if is_copied { work() } else { ink3() }).child(if is_copied { "Copied ✓" } else { "Copy" })),
+                                    msg_action_icon(
+                                        SharedString::from(format!("co-cp-sa-{solo_room_key}-{}", msg.seq)),
+                                        format!("g-cp-sa-{solo_room_key}-{}", msg.seq),
+                                        if is_copied { "check" } else { "copy" },
+                                        if is_copied { work() } else { ink3() },
+                                        if is_copied { work() } else { ink() },
+                                        white_at(0.07),
+                                        if is_copied { "Copied" } else { "Copy message" },
+                                    )
+                                    .on_click(cx.listener(move |this, _, _, cx| this.co_copy_text(ck.clone(), payload.clone(), cx))),
                                 ),
                         ),
                 );

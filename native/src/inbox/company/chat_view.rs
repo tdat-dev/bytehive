@@ -109,6 +109,39 @@ fn pin_tone(kind: KeyPointKind) -> u32 {
     }
 }
 
+/// Quiet `24x24` SVG icon button for chat message footers (muted at rest, brightens on hover).
+pub(super) fn msg_action_icon(
+    id: impl Into<ElementId>,
+    group: impl Into<SharedString>,
+    icon_name: &'static str,
+    rest_tone: u32,
+    hover_tone: u32,
+    hover_bg: Hsla,
+    tip_text: impl Into<SharedString>,
+) -> Stateful<Div> {
+    let grp = group.into();
+    div()
+        .id(id)
+        .group(grp.clone())
+        .cursor_pointer()
+        .flex_none()
+        .size(px(24.0))
+        .rounded(px(6.0))
+        .hover(move |h| h.bg(hover_bg))
+        .tooltip(tip(tip_text))
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(
+            svg()
+                .path(SharedString::from(format!("icons/{icon_name}.svg")))
+                .size(px(13.0))
+                .flex_none()
+                .text_color(c(rest_tone))
+                .group_hover(grp, move |s| s.text_color(c(hover_tone))),
+        )
+}
+
 fn msg_badge(kind: &str) -> (u32, &'static str) {
     match kind {
         "owner" => (ink2(), "Owner"),
@@ -354,65 +387,73 @@ impl Inbox {
                 .flex()
                 .items_center()
                 .justify_end()
-                .gap(px(8.0))
-                .pr(px(4.0))
+                .gap(px(2.0))
+                .pr(px(2.0))
                 .child(
-                    div()
-                        .id(SharedString::from(format!("co-cp-o-{rid_rep}-{seq}")))
-                        .cursor_pointer()
-                        .px(px(5.0))
-                        .py(px(1.0))
-                        .rounded(px(5.0))
-                        .hover(|h| h.bg(white_at(0.06)))
-                        .tooltip(tip("Copy message"))
-                        .on_click(cx.listener(move |this, _, _, cx| this.co_copy_text(ck.clone(), copy_text.clone(), cx)))
-                        .child(text(META, if is_copied { work() } else { ink3() }).child(if is_copied { "Copied ✓" } else { "Copy" })),
+                    msg_action_icon(
+                        SharedString::from(format!("co-cp-o-{rid_rep}-{seq}")),
+                        format!("g-cp-o-{rid_rep}-{seq}"),
+                        if is_copied { "check" } else { "copy" },
+                        if is_copied { work() } else { ink3() },
+                        if is_copied { work() } else { ink() },
+                        white_at(0.07),
+                        if is_copied { "Copied" } else { "Copy message" },
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| this.co_copy_text(ck.clone(), copy_text.clone(), cx))),
                 )
                 .child(
-                    div()
-                        .id(SharedString::from(format!("co-rep-o-{rid_rep}-{seq}")))
-                        .cursor_pointer()
-                        .px(px(5.0))
-                        .py(px(1.0))
-                        .rounded(px(5.0))
-                        .hover(|h| h.bg(white_at(0.06)))
-                        .tooltip(tip("Quote & reply to this message"))
-                        .on_click(cx.listener(move |this, _, window, cx| this.co_set_reply(&rid_rep, seq, "You", &rep_text, window, cx)))
-                        .child(text(META, ink3()).child("Reply")),
-                )
-                .child(
-                    div()
-                        .id(SharedString::from(format!("co-del-o-{rid_del}-{seq}")))
-                        .cursor_pointer()
-                        .px(px(5.0))
-                        .py(px(1.0))
-                        .rounded(px(5.0))
-                        .hover(|h| h.bg(danger_soft()))
-                        .tooltip(tip("Delete this message"))
-                        .on_click(cx.listener(move |this, _, _, cx| this.co_delete_owner_msg(&rid_del, seq, cx)))
-                        .child(text(META, ink3()).child("Delete")),
+                    msg_action_icon(
+                        SharedString::from(format!("co-rep-o-{rid_rep}-{seq}")),
+                        format!("g-rep-o-{rid_rep}-{seq}"),
+                        "reply",
+                        ink3(),
+                        ink(),
+                        white_at(0.07),
+                        "Reply",
+                    )
+                    .on_click(cx.listener(move |this, _, window, cx| this.co_set_reply(&rid_rep, seq, "You", &rep_text, window, cx))),
                 );
             if let Some(pid) = &msg.pin_id {
-                footer = footer.child(text(META, work()).child(format!("Pinned {pid}")));
-            } else {
                 footer = footer.child(
                     div()
-                        .id(SharedString::from(format!("co-pin-m-{rid_pin}-{seq}")))
-                        .cursor_pointer()
+                        .flex()
+                        .items_center()
+                        .gap(px(3.0))
                         .px(px(5.0))
-                        .py(px(1.0))
-                        .rounded(px(5.0))
-                        .hover(|h| h.bg(white_at(0.06)))
-                        .tooltip(tip("Pin as key decision (never lost on compaction)"))
-                        .on_click(cx.listener(move |this, _, _, cx| this.co_pin_msg(&rid_pin, seq, KeyPointKind::Decision, cx)))
-                        .child(text(META, ink3()).child("Pin")),
+                        .child(icon("pin", 11.5, c(work())))
+                        .child(text(META, work()).child(pid.clone())),
+                );
+            } else {
+                footer = footer.child(
+                    msg_action_icon(
+                        SharedString::from(format!("co-pin-m-{rid_pin}-{seq}")),
+                        format!("g-pin-o-{rid_pin}-{seq}"),
+                        "pin",
+                        ink3(),
+                        ink(),
+                        white_at(0.07),
+                        "Pin as key decision",
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| this.co_pin_msg(&rid_pin, seq, KeyPointKind::Decision, cx))),
                 );
             }
+            footer = footer.child(
+                msg_action_icon(
+                    SharedString::from(format!("co-del-o-{rid_del}-{seq}")),
+                    format!("g-del-o-{rid_del}-{seq}"),
+                    "kb-trash",
+                    ink3(),
+                    danger(),
+                    danger_soft(),
+                    "Delete message",
+                )
+                .on_click(cx.listener(move |this, _, _, cx| this.co_delete_owner_msg(&rid_del, seq, cx))),
+            );
             if let Some(ds) = delivery_state {
-                footer = footer.child(delivery::render_delivery_badge(room_id, seq, ds, cx));
+                footer = footer.child(div().pl(px(4.0)).child(delivery::render_delivery_badge(room_id, seq, ds, cx)));
             }
             if !time_str.is_empty() && !grp.grouped_with_next {
-                footer = footer.child(text(META, ink3()).child(time_str));
+                footer = footer.child(div().pl(px(4.0)).child(text(META, ink3()).child(time_str)));
             }
 
             let md_ctx = self.co_md_ctx(format!("md-{room_id}-{seq}"), 0xf5f5f5, true, cx);
@@ -584,43 +625,59 @@ impl Inbox {
         let mut actions = div()
             .flex()
             .items_center()
-            .gap(px(6.0))
-            .pl(px(4.0))
+            .gap(px(2.0))
+            .pl(px(2.0))
             .child(
-                div()
-                    .id(SharedString::from(format!("co-cp-a-{rid_rep}-{seq}")))
-                    .cursor_pointer()
-                    .px(px(6.0))
-                    .py(px(1.0))
-                    .rounded_full()
-                    .hover(|h| h.bg(white_at(0.08)))
-                    .tooltip(tip("Copy message"))
-                    .on_click(cx.listener(move |this, _, _, cx| this.co_copy_text(ck.clone(), copy_text.clone(), cx)))
-                    .child(text(META, if is_copied { work() } else { ink3() }).child(if is_copied { "Copied ✓" } else { "Copy" })),
+                msg_action_icon(
+                    SharedString::from(format!("co-cp-a-{rid_rep}-{seq}")),
+                    format!("g-cp-a-{rid_rep}-{seq}"),
+                    if is_copied { "check" } else { "copy" },
+                    if is_copied { work() } else { ink3() },
+                    if is_copied { work() } else { ink() },
+                    white_at(0.07),
+                    if is_copied { "Copied" } else { "Copy message" },
+                )
+                .on_click(cx.listener(move |this, _, _, cx| this.co_copy_text(ck.clone(), copy_text.clone(), cx))),
             )
             .child(
-                div()
-                    .id(SharedString::from(format!("co-rep-a-{rid_rep}-{seq}")))
-                    .cursor_pointer()
-                    .px(px(6.0))
-                    .py(px(1.0))
-                    .rounded_full()
-                    .hover(|h| h.bg(white_at(0.08)))
-                    .tooltip(tip(format!("Quote & reply to {rep_author}")))
-                    .on_click(cx.listener(move |this, _, window, cx| this.co_set_reply(&rid_rep, seq, &rep_author, &rep_text, window, cx)))
-                    .child(text(META, ink3()).child("Reply")),
+                msg_action_icon(
+                    SharedString::from(format!("co-rep-a-{rid_rep}-{seq}")),
+                    format!("g-rep-a-{rid_rep}-{seq}"),
+                    "reply",
+                    ink3(),
+                    ink(),
+                    white_at(0.07),
+                    format!("Reply to {rep_author}"),
+                )
+                .on_click(cx.listener(move |this, _, window, cx| this.co_set_reply(&rid_rep, seq, &rep_author, &rep_text, window, cx))),
             );
+        if !already_pinned {
+            actions = actions.child(
+                msg_action_icon(
+                    SharedString::from(format!("co-pin-m-{rid_pin}-{seq}")),
+                    format!("g-pin-a-{rid_pin}-{seq}"),
+                    "pin",
+                    ink3(),
+                    ink(),
+                    white_at(0.07),
+                    "Pin as key decision",
+                )
+                .on_click(cx.listener(move |this, _, _, cx| this.co_pin_msg(&rid_pin, seq, KeyPointKind::Decision, cx))),
+            );
+        }
         if can_dm {
             let dm_target = msg.from_id.clone();
             let dm_name = display_name.clone();
             actions = actions.child(
                 div()
-                    .id(SharedString::from(format!("co-dm-btn-{rid_pin}-{seq}")))
+                    .id(SharedString::from(format!("co-dm-btn-{room_id}-{seq}")))
                     .cursor_pointer()
+                    .h(px(24.0))
                     .px(px(7.0))
-                    .py(px(1.0))
-                    .rounded_full()
-                    .hover(|h| h.bg(white_at(0.08)))
+                    .rounded(px(6.0))
+                    .flex()
+                    .items_center()
+                    .hover(|h| h.bg(white_at(0.07)))
                     .tooltip(tip(format!("Open private DM with {dm_name} to assign work")))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.company.solo_mode = false;
@@ -628,20 +685,6 @@ impl Inbox {
                         this.co_set_center(CenterView::Agent(dm_target.clone()), cx);
                     }))
                     .child(text(META, review()).child(format!("DM {dm_name}"))),
-            );
-        }
-        if !already_pinned {
-            actions = actions.child(
-                div()
-                    .id(SharedString::from(format!("co-pin-m-{rid_pin}-{seq}")))
-                    .cursor_pointer()
-                    .px(px(6.0))
-                    .py(px(1.0))
-                    .rounded_full()
-                    .hover(|h| h.bg(white_at(0.08)))
-                    .tooltip(tip("Pin as key decision (never lost on compaction)"))
-                    .on_click(cx.listener(move |this, _, _, cx| this.co_pin_msg(&rid_pin, seq, KeyPointKind::Decision, cx)))
-                    .child(text(META, ink3()).child("Pin")),
             );
         }
 
