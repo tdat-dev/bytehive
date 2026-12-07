@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.21.4] - 2026-12-07
+
+### Changed
+
+- **Full-Width Room Chrome & Edge-Anchored Top Bar:** Extended room headers, the search bar, and the pinned key points strip full-width edge to edge (identity flush against the sidebar, controls flush right) while keeping messages and the composer centered. Rebuilt the top bar (`top_bar.rs`) with left-aligned `Chat | Team | Brain | 3D` tabs, open center drag space, and a top-of-sidebar workspace switcher aligned flush at `52px` (`y=95`) across all three columns.
+- **Vietnamese Typography & Editorial Markdown Polish:** Bundled 6 static weights of `Be Vietnam Pro` (`Regular`, `Medium`, `SemiBold`, `Bold`, `Italic`, `BoldItalic`) across all UI sans sites for crisp Vietnamese diacritics and native Bold/Italic rendering, added rounded inset inline code pills without vertical collisions or soft-wrap tail artifacts, softened inline code-link contrast, and tuned 14px/24px editorial block and list spacing.
+- **Embedded Lucide SVG Iconography:** Replaced verbose text controls with crisp embedded Lucide SVG icons across the top bar (`sun`/`moon`, `panel-right`), message action footers (`copy`/`check`/`reply`/`pin`/`trash`), sidebar headers (`plus`, `user-plus`, `hash`), and composer controls (`sliders-horizontal`, `plus`, `arrow-up`).
+
 ## [0.21.3] - 2026-12-07
 
 ### Changed
