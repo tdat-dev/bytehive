@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.21.5] - 2026-12-08
+
+### Changed
+
+- **Clean 1-1 Specialist Direct Messages:** Stopped mirroring Kanban lifecycle logs (`SubmittedForReview`, `Approved`, `Rejected`) into DM rooms in `engine_kanban.rs` while preserving background `Effect::Deliver` reviewer and assignee wakes. Removed Mission stage cards and `ms.feed` entries from specialist 1-1 DMs (`workspace.rs`) so Mission traffic stays in `#mission-*` channels.
+- **Conversational DM Replies:** Added explicit `DM & CHANNEL CONVERSATION` guidance to `STAFF_LAWS` (`laws.rs`) and DM-specific delta hints (`chat.rs`) so specialists reply naturally in the owner's language via `room_post` rather than raw terminal output or robotic status templates.
+
+### Fixed
+
+- **Legacy Kanban Log Filtering Across DMs:** Added `is_dm_room`, `is_dm_visible`, `ChatRoom::visible_iter`, and `ChatRoom::visible_messages` to hide legacy `role == "kanban"` entries from DM timelines, Ctrl+F search, owner unread badges, agent DM deltas, and MCP `room_read` (`mcp/src/company.ts`) while leaving non-DM rooms untouched.
+
 ## [0.21.4] - 2026-12-07
 
 ### Changed
