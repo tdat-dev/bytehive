@@ -171,9 +171,9 @@ pub(super) fn lift() -> BoxShadow {
 
 /// Grok Bot (`--sand-font-size-*` & `--sand-line-height-*`) type scale.
 pub(super) const META: (f32, f32, FontWeight) = (12.0, 16.0, FontWeight::NORMAL);
-pub(super) const BODY: (f32, f32, FontWeight) = (14.5, 22.0, FontWeight::NORMAL);
+pub(super) const BODY: (f32, f32, FontWeight) = (14.0, 24.0, FontWeight::NORMAL);
 pub(super) const ROW: (f32, f32, FontWeight) = (14.0, 20.0, FontWeight::MEDIUM);
-pub(super) const LEAD: (f32, f32, FontWeight) = (15.0, 22.0, FontWeight::NORMAL);
+pub(super) const LEAD: (f32, f32, FontWeight) = (15.0, 24.0, FontWeight::NORMAL);
 pub(super) const TITLE: (f32, f32, FontWeight) = (17.0, 24.0, FontWeight::SEMIBOLD);
 pub(super) const PAGE: (f32, f32, FontWeight) = (24.0, 32.0, FontWeight::SEMIBOLD);
 

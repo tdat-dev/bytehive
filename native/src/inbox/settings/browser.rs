@@ -28,8 +28,8 @@ fn sentence(parts: &[(&str, Run)]) -> StyledText {
         .iter()
         .map(|(s, run)| {
             let (family, weight, tone, bg) = match run {
-                Run::Plain => ("Geist", FontWeight::NORMAL, color(INK_3), None),
-                Run::Bold => ("Geist", FontWeight::SEMIBOLD, color(INK), None),
+                Run::Plain => ("Be Vietnam Pro", FontWeight::NORMAL, color(INK_3), None),
+                Run::Bold => ("Be Vietnam Pro", FontWeight::SEMIBOLD, color(INK), None),
                 Run::Code => ("Geist Mono", FontWeight::NORMAL, color(INK), Some(white(0.06))),
             };
             TextRun { len: s.len(), font: Font { weight, ..font(family) }, color: tone, background_color: bg, underline: None, strikethrough: None }

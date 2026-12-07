@@ -52,10 +52,13 @@ use gpui_kit::*;
 
 use inbox::Inbox;
 
-const FONTS: [&[u8]; 5] = [
-    include_bytes!("../assets/fonts/Geist-Regular.ttf"),
-    include_bytes!("../assets/fonts/Geist-Medium.ttf"),
-    include_bytes!("../assets/fonts/Geist-SemiBold.ttf"),
+const FONTS: [&[u8]; 8] = [
+    include_bytes!("../assets/fonts/BeVietnamPro-Regular.ttf"),
+    include_bytes!("../assets/fonts/BeVietnamPro-Medium.ttf"),
+    include_bytes!("../assets/fonts/BeVietnamPro-SemiBold.ttf"),
+    include_bytes!("../assets/fonts/BeVietnamPro-Bold.ttf"),
+    include_bytes!("../assets/fonts/BeVietnamPro-Italic.ttf"),
+    include_bytes!("../assets/fonts/BeVietnamPro-BoldItalic.ttf"),
     include_bytes!("../assets/fonts/GeistMono-Regular.ttf"),
     include_bytes!("../assets/fonts/GeistMono-Medium.ttf"),
 ];

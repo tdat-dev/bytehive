@@ -10,7 +10,7 @@ use super::super::look::*;
 use super::ast::{Block, InlineDoc, LinkTarget, TableAlign, TableData, TagTone};
 use super::inline::parse_inline;
 use super::parser::parse_blocks;
-use super::selectable::{LinkHandler, SelectableRichText};
+use super::selectable::{InlinePill, LinkHandler, SelectableRichText};
 
 const MONO_FONT: &str = "Geist Mono";
 
@@ -48,9 +48,16 @@ impl<'a> MarkdownRenderer<'a> {
         if blocks.is_empty() {
             return text(BODY, self.ctx.tone).w_full().min_w_0().child(raw.to_string());
         }
-        let mut root = div().w_full().min_w_0().flex().flex_col().gap(px(5.0));
+        let mut root = div().w_full().min_w_0().flex().flex_col();
+        let mut prev_kind: Option<BlockKind> = None;
         for (idx, block) in blocks.into_iter().enumerate() {
-            root = root.child(self.render_block(idx, block));
+            let kind = BlockKind::of(&block);
+            let mut el = self.render_block(idx, block);
+            if let Some(prev) = prev_kind {
+                el = el.mt(px(block_top_gap(prev, kind)));
+            }
+            prev_kind = Some(kind);
+            root = root.child(el);
         }
         root
     }
@@ -64,46 +71,65 @@ impl<'a> MarkdownRenderer<'a> {
     fn selectable_inline(&self, id: String, doc: InlineDoc, tone: u32) -> SelectableRichText {
         let on_tinted = self.ctx.on_tinted;
         let plain: SharedString = doc.text.clone().into();
-        let pill = if on_tinted { hsla(0.0, 0.0, 1.0, 0.16) } else if is_dark() { hsla(0.0, 0.0, 1.0, 0.09) } else { hsla(0.0, 0.0, 0.0, 0.07) };
+        let (code_bg, code_border) = inline_code_pill_colors(on_tinted);
+        let code_fg = if on_tinted {
+            c(0xffffff)
+        } else if is_dark() {
+            c(0xededf0)
+        } else {
+            c(0x242428)
+        };
+        let code_link_fg = if on_tinted {
+            c(0xd8ecff)
+        } else if is_dark() {
+            c(0x9ec5f8)
+        } else {
+            c(0x2563a8)
+        };
         let link_color = if on_tinted { c(0xbde0ff) } else { c(review()) };
         let mut highlights = Vec::with_capacity(doc.spans.len());
+        let mut pills = Vec::new();
         let mut mono = Vec::new();
         let mut links = Vec::new();
 
         for span in doc.spans {
             let s = span.style;
             let mut hs = HighlightStyle {
-                color: s.code.then(|| c(if on_tinted { 0xffffff } else { tone })),
-                font_weight: s.bold.then_some(FontWeight::BOLD),
+                color: s.code.then_some(code_fg),
+                font_weight: s.bold.then_some(FontWeight::SEMIBOLD),
                 font_style: s.italic.then_some(FontStyle::Italic),
-                background_color: s.code.then_some(pill),
                 strikethrough: s.strike.then_some(StrikethroughStyle { thickness: px(1.0), color: None }),
                 ..Default::default()
             };
+            if s.code {
+                pills.push(InlinePill { range: span.range.clone(), bg: code_bg, border: Some(code_border), radius: 5.0 });
+            }
             if let Some(tag) = span.tag {
                 let (fg, bg) = tag_colors(tag, on_tinted);
                 hs.color = Some(fg);
-                hs.background_color = Some(bg);
                 hs.font_weight = Some(FontWeight::SEMIBOLD);
+                pills.push(InlinePill { range: span.range.clone(), bg, border: Some(fg.opacity(0.22)), radius: 5.0 });
             } else if let Some(target) = &span.link {
                 match target {
                     LinkTarget::Mention(name) => {
                         let is_ceo = name.eq_ignore_ascii_case("ceo") || name.eq_ignore_ascii_case("founder");
                         let (fg, bg) = mention_colors(is_ceo, on_tinted);
                         hs.color = Some(fg);
-                        hs.background_color = Some(bg);
                         hs.font_weight = Some(FontWeight::SEMIBOLD);
+                        pills.push(InlinePill { range: span.range.clone(), bg, border: Some(fg.opacity(0.22)), radius: 5.0 });
                     }
                     LinkTarget::Channel(_) => {
                         let (fg, bg) = channel_colors(on_tinted);
                         hs.color = Some(fg);
-                        hs.background_color = Some(bg);
                         hs.font_weight = Some(FontWeight::SEMIBOLD);
+                        pills.push(InlinePill { range: span.range.clone(), bg, border: Some(fg.opacity(0.22)), radius: 5.0 });
                     }
                     LinkTarget::Url(_) | LinkTarget::FilePath(_) => {
-                        hs.color = Some(link_color);
-                        if !s.code {
-                            hs.underline = Some(UnderlineStyle { thickness: px(1.0), color: Some(link_color.opacity(0.65)), wavy: false });
+                        if s.code {
+                            hs.color = Some(code_link_fg);
+                        } else {
+                            hs.color = Some(link_color);
+                            hs.underline = Some(UnderlineStyle { thickness: px(1.0), color: Some(link_color.opacity(0.55)), wavy: false });
                         }
                     }
                 }
@@ -122,7 +148,10 @@ impl<'a> MarkdownRenderer<'a> {
             let st = StyledText::new(doc.text).with_highlights(highlights);
             if mono.is_empty() { st } else { st.with_font_family_overrides(mono) }
         };
+        let _ = tone;
         SelectableRichText::new(SharedString::from(id), plain, st, links, self.ctx.on_link.clone(), on_tinted)
+            .with_pills(pills)
+            .with_hover_underline_color(code_link_fg.opacity(0.85))
             .with_document_order(self.ctx.next_doc_order())
             .with_focus_handle(self.ctx.focus_handle.clone())
     }
@@ -133,8 +162,8 @@ impl<'a> MarkdownRenderer<'a> {
             .min_w_0()
             .flex()
             .items_start()
-            .gap(px(6.0))
-            .pl(px(indent as f32 * 14.0))
+            .gap(px(8.0))
+            .pl(px(indent as f32 * 18.0))
             .child(marker)
             .child(text(BODY, tone).flex_1().min_w_0().child(self.selectable_inline(id, doc, tone)))
     }
@@ -142,29 +171,43 @@ impl<'a> MarkdownRenderer<'a> {
     fn render_block(&self, idx: usize, block: Block) -> Div {
         let id = format!("{}-b{idx}", self.ctx.id_prefix);
         let (tone, on_tinted) = (self.ctx.tone, self.ctx.on_tinted);
-        let marker_c = if on_tinted { hsla(0.0, 0.0, 1.0, 0.72) } else { c(ink2()) };
+        let marker_c = if on_tinted { hsla(0.0, 0.0, 1.0, 0.65) } else { c(ink3()) };
 
         match block {
             Block::Heading { level, doc } => {
-                let scale = match level { 1 => (16.5, 23.0, FontWeight::BOLD), 2 => (15.5, 22.0, FontWeight::SEMIBOLD), _ => (14.5, 21.0, FontWeight::SEMIBOLD) };
-                text(scale, tone).w_full().min_w_0().pt(px(2.0)).child(self.selectable_inline(id, doc, tone))
+                let scale = match level { 1 => (16.5, 25.0, FontWeight::BOLD), 2 => (15.5, 24.0, FontWeight::SEMIBOLD), _ => (14.5, 23.0, FontWeight::SEMIBOLD) };
+                text(scale, tone).w_full().min_w_0().child(self.selectable_inline(id, doc, tone))
             }
             Block::Paragraph(doc) => text(BODY, tone).w_full().min_w_0().child(self.selectable_inline(id, doc, tone)),
             Block::Bullet { indent, doc } => {
-                let m = div().flex_none().text_size(px(BODY.0)).line_height(px(BODY.1)).text_color(marker_c).child("•");
+                let m = div()
+                    .flex_none()
+                    .w(px(14.0))
+                    .h(px(BODY.1))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(div().size(px(4.5)).rounded_full().bg(marker_c));
                 self.render_list_row(id, indent, m, doc, tone)
             }
             Block::Task { indent, checked, doc } => {
                 let box_bg = if checked { c(work()).opacity(0.22) } else { hsla(0.0, 0.0, 0.0, 0.0) };
                 let box_ring = if checked { c(work()).opacity(0.70) } else if on_tinted { hsla(0.0, 0.0, 1.0, 0.45) } else { line_control() };
-                let checkbox = div().flex_none().mt(px(3.5)).size(px(15.0)).rounded(px(4.0)).bg(box_bg).shadow(vec![ring(box_ring)])
+                let checkbox = div().flex_none().mt(px(4.5)).size(px(15.0)).rounded(px(4.0)).bg(box_bg).shadow(vec![ring(box_ring)])
                     .flex().items_center().justify_center().text_size(px(10.5)).font_weight(FontWeight::BOLD)
                     .text_color(if checked { c(work()) } else { marker_c }).child(if checked { "✓" } else { "" });
                 let row_tone = if checked && !on_tinted { ink2() } else { tone };
                 self.render_list_row(id, indent, checkbox, doc, row_tone)
             }
             Block::Numbered { indent, marker, doc } => {
-                let m = div().flex_none().text_size(px(BODY.0)).line_height(px(BODY.1)).font_weight(FontWeight::MEDIUM).text_color(marker_c).child(marker);
+                let m = div()
+                    .flex_none()
+                    .min_w(px(18.0))
+                    .text_size(px(13.0))
+                    .line_height(px(BODY.1))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(marker_c)
+                    .child(marker);
                 self.render_list_row(id, indent, m, doc, tone)
             }
             Block::Quote(doc) => {
@@ -250,6 +293,52 @@ impl<'a> MarkdownRenderer<'a> {
             row = row.child(td);
         }
         row
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum BlockKind {
+    Heading,
+    Paragraph,
+    Bullet,
+    Numbered,
+    Task,
+    Other,
+}
+
+impl BlockKind {
+    fn of(block: &Block) -> Self {
+        match block {
+            Block::Heading { .. } => Self::Heading,
+            Block::Paragraph(_) => Self::Paragraph,
+            Block::Bullet { .. } => Self::Bullet,
+            Block::Numbered { .. } => Self::Numbered,
+            Block::Task { .. } => Self::Task,
+            Block::Quote(_) | Block::Table(_) | Block::CodeBlock { .. } | Block::Rule => Self::Other,
+        }
+    }
+}
+
+/// Editorial vertical rhythm between consecutive Markdown blocks: tight spacing (`5px`) inside
+/// homogeneous lists, generous separation (`10-14px`) between paragraphs, lists, headings, and blocks.
+pub(super) fn block_top_gap(prev: BlockKind, curr: BlockKind) -> f32 {
+    match (prev, curr) {
+        (BlockKind::Bullet, BlockKind::Bullet)
+        | (BlockKind::Numbered, BlockKind::Numbered)
+        | (BlockKind::Task, BlockKind::Task) => 5.0,
+        (_, BlockKind::Heading) => 14.0,
+        (BlockKind::Heading, _) => 6.0,
+        _ => 10.0,
+    }
+}
+
+fn inline_code_pill_colors(on_tinted: bool) -> (Hsla, Hsla) {
+    if on_tinted {
+        (hsla(0.0, 0.0, 1.0, 0.14), hsla(0.0, 0.0, 1.0, 0.20))
+    } else if is_dark() {
+        (white_at(0.065), white_at(0.08))
+    } else {
+        (hsla(0.0, 0.0, 0.11, 0.055), hsla(0.0, 0.0, 0.11, 0.09))
     }
 }
 

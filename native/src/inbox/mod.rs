@@ -391,7 +391,7 @@ impl Inbox {
             // lets them through): Ctrl+K the palette, Ctrl+Shift+T New agent.
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| this.app_keys(event, window, cx)))
             .capture_any_mouse_down(cx.listener(|this, _, _, _| this.company.touched = true))
-            .font_family("Geist")
+            .font_family("Be Vietnam Pro")
             .line_height(relative(1.2))
             .child(body)
             .children(overlays)

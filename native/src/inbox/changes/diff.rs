@@ -153,7 +153,7 @@ pub(super) fn comment_card() -> Div {
         .rounded(px(12.0))
         .bg(color(RAISE))
         .shadow(vec![ring(white(0.09))])
-        .font_family("Geist")
+        .font_family("Be Vietnam Pro")
         .text_size(px(13.0))
         .line_height(relative(1.5))
         .whitespace_normal()

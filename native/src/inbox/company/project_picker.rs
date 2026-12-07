@@ -205,11 +205,18 @@ impl Inbox {
         let mut wrap = div()
             .flex_none()
             .w_full()
-            .border_b_1()
-            .border_color(line())
+            .when(open, |d| d.border_b_1().border_color(line()))
             .flex()
             .flex_col()
-            .child(div().h(px(HEADER_H)).px(px(12.0)).flex().items_center().child(trigger));
+            .child(
+                div()
+                    .h(px(HEADER_H))
+                    .px(px(12.0))
+                    .when(!open, |d| d.border_b_1().border_color(line()))
+                    .flex()
+                    .items_center()
+                    .child(trigger),
+            );
 
         if open {
             let mut list = div().flex().flex_col().gap(px(3.0));

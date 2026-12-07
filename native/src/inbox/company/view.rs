@@ -273,7 +273,7 @@ impl Inbox {
             .flex_col()
             .bg(c(ground()))
             .text_color(c(ink()))
-            .font_family("Geist")
+            .font_family("Be Vietnam Pro")
             .track_focus(&chat_focus)
             .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
                 this.co_stage_paths(paths.paths(), Some(window), cx);

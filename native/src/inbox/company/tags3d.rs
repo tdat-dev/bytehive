@@ -166,7 +166,7 @@ fn words_width(runs: &[(String, Tone)], window: &Window) -> f32 {
         .iter()
         .map(|(s, t)| {
             let (ink_c, weight) = tone(*t);
-            TextRun { len: s.len(), font: Font { weight, ..font("Geist") }, color: c(ink_c), background_color: None, underline: None, strikethrough: None }
+            TextRun { len: s.len(), font: Font { weight, ..font("Be Vietnam Pro") }, color: c(ink_c), background_color: None, underline: None, strikethrough: None }
         })
         .collect();
     f32::from(window.text_system().shape_line(text.into(), px(META.0), &styled, None).width)

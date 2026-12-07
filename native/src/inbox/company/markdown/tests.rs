@@ -185,3 +185,75 @@ fn recognizes_prominent_status_and_work_tags() {
         ("[C3]", TagTone::Info),
     ]);
 }
+
+#[test]
+fn editorial_block_spacing_separates_paragraphs_and_groups_lists() {
+    use super::render::{BlockKind, block_top_gap};
+
+    assert_eq!(block_top_gap(BlockKind::Bullet, BlockKind::Bullet), 5.0);
+    assert_eq!(block_top_gap(BlockKind::Numbered, BlockKind::Numbered), 5.0);
+    assert_eq!(block_top_gap(BlockKind::Task, BlockKind::Task), 5.0);
+    assert_eq!(block_top_gap(BlockKind::Paragraph, BlockKind::Bullet), 10.0);
+    assert_eq!(block_top_gap(BlockKind::Bullet, BlockKind::Paragraph), 10.0);
+    assert_eq!(block_top_gap(BlockKind::Paragraph, BlockKind::Paragraph), 10.0);
+    assert_eq!(block_top_gap(BlockKind::Paragraph, BlockKind::Heading), 14.0);
+    assert_eq!(block_top_gap(BlockKind::Heading, BlockKind::Paragraph), 6.0);
+}
+
+#[test]
+fn pill_quads_skip_soft_wrap_tail_and_split_multiline_spans() {
+    use gpui_kit::{Bounds, Point, px};
+    use super::selectable::pill_quads_from_char_positions;
+
+    let bounds = Bounds::from_corners(Point::new(px(10.0), px(0.0)), Point::new(px(210.0), px(72.0)));
+
+    // Single-line pill (`CEO`)
+    let single = pill_quads_from_char_positions(
+        &[
+            (Point::new(px(20.0), px(0.0)), Point::new(px(28.0), px(0.0))),
+            (Point::new(px(28.0), px(0.0)), Point::new(px(36.0), px(0.0))),
+        ],
+        bounds,
+        px(24.0),
+        px(2.5),
+        px(2.5),
+    );
+    assert_eq!(single.len(), 1);
+    assert_eq!(single[0].top(), px(2.5));
+    assert_eq!(single[0].bottom(), px(21.5));
+    assert_eq!(single[0].left(), px(17.5));
+    assert_eq!(single[0].right(), px(38.5));
+
+    // Word pushed to line 2 by soft wrap: char 0 has p0 at tail of line 1, p1 on line 2 -> NO phantom line 1 box!
+    let soft_wrapped = pill_quads_from_char_positions(
+        &[
+            (Point::new(px(192.0), px(0.0)), Point::new(px(18.0), px(24.0))),
+            (Point::new(px(18.0), px(24.0)), Point::new(px(26.0), px(24.0))),
+        ],
+        bounds,
+        px(24.0),
+        px(2.5),
+        px(2.5),
+    );
+    assert_eq!(soft_wrapped.len(), 1);
+    assert_eq!(soft_wrapped[0].top(), px(26.5));
+    assert_eq!(soft_wrapped[0].bottom(), px(45.5));
+    assert_eq!(soft_wrapped[0].left(), px(10.0));
+    assert_eq!(soft_wrapped[0].right(), px(28.5));
+
+    // Genuine 2-line wrapped span: 2 vertically separated quads with 5px gap between them
+    let multi = pill_quads_from_char_positions(
+        &[
+            (Point::new(px(180.0), px(0.0)), Point::new(px(195.0), px(0.0))),
+            (Point::new(px(195.0), px(0.0)), Point::new(px(18.0), px(24.0))),
+            (Point::new(px(18.0), px(24.0)), Point::new(px(40.0), px(24.0))),
+        ],
+        bounds,
+        px(24.0),
+        px(2.5),
+        px(2.5),
+    );
+    assert_eq!(multi.len(), 2);
+    assert_eq!(multi[0].bottom(), px(21.5));
+    assert_eq!(multi[1].top(), px(26.5));
+}
