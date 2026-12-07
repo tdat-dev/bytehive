@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.21.1] - 2026-12-07
+
+### Added
+
+- **Chat Pin Discipline Harness & Engine Hard Caps:** Enforced strict active pin caps (`3` in `#team-hq`, `5` in other rooms) across the MCP/agent harness and native engine, with single-line UTF-8-safe `<=160`-char clamping, deduplication, FIFO auto-resolution on overflow, multi-pin `resolvePins` support, and a compact single-line `PINNED KEY POINTS (X/3)` strip header.
+- **Inline Image Thumbnails, Lightbox Zoom & Claude Code-Style Live Activity:** Rendered attached images as bounded inline thumbnails with click-to-open Lightbox zoom while stripping raw `[Attached files]` path lines from message prose, and upgraded live thinking/execution accordions with a Claude Code-style `READ`/`EDIT`/`CMD` timeline parser for Antigravity, Claude Code, and Codex.
+
+### Changed
+
+- **Minimalist Composer Toolbar:** Removed the always-on `@` quick-mention chip strip and redundant DM banner, consolidating Mode, Pin, Style, and MCP controls cleanly inside the `Tools` popover.
+
+### Fixed
+
+- **Chat Bubble & Markdown Overflow:** Applied `.min_w_0()`, `.flex_1()`, and `.overflow_hidden()` containment across chat bubbles, lists, inline code, long unbroken URLs/paths, fenced code blocks, and GitHub-flavored Markdown tables so content stays cleanly inside the viewport at both wide and narrow widths.
+- **Room-Scoped Thinking, Stop CTA & Delivery Badges:** Scoped agent thinking indicators, the composer Stop (`■`) button, and message delivery target badges strictly to active rooms so private DM activity no longer leaks into `#team-hq` or other channels.
+
 ## [0.21.0] - 2026-12-06
 
 ### Added
