@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.21.3] - 2026-12-07
+
+### Changed
+
+- **ByteHive for Chrome Default Browser Harness:** Added a `BROWSER PRIORITY` rule to `COMPANY_COMMON`, Role-Pack Factory browser guidance to `FOUNDER_LAWS`, and a cmd.exe-safe `BROWSER` rule to `BYTEHIVE_LAWS` so all agents default to ByteHive for Chrome (`browser` / `browser_*` tools in the `bytehive` MCP) using the owner's real Chrome with logged-in sessions rather than Playwright MCP unless an isolated headless browser is explicitly required.
+- **Shipped Role Packs Updated:** Removed default `"playwright"` from shipped `marketing`, `researcher`, `qa`, and `designer` `role.json` definitions (keeping `"stitch"` for Designer) and updated their prompts to prioritize ByteHive for Chrome for live UI inspection, research, campaigns, and web verification.
+
+### Fixed
+
+- **Clearing `mcpServers` via `team_hire`:** Distinguished omitted `mcpServers` (preserve existing) from explicit `mcpServers: []` (clear) across `CompanyRequest::HireStaff`, `engine_roles.rs`, and `mcp/src/company.ts` so `team_hire(updateExisting: true, mcpServers: [])` cleanly removes old MCP server attachments.
+- **Explicit `BYTEHIVE_HUB_FILE` Seat Forwarding:** Added `seat_env()` in `fleet.rs` so both plain fleet and Company seats explicitly receive `BYTEHIVE_HUB_FILE` across all 5 supported CLIs (`claude`, `codex`, `opencode`, `agy`, `cursor-agent`).
+
 ## [0.21.2] - 2026-12-07
 
 ### Added
