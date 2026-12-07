@@ -1,7 +1,8 @@
-//! Aligned room header primitives and crisp SVG trigger controls for the Team Workspace.
+//! Edge-to-edge room header primitives and crisp SVG trigger controls for the Team Workspace.
 //!
-//! Aligns chat room headers optically with the centered `CHAT_COL_W` (`800px`) conversation
-//! stream and composer below, preventing mid-bar drift and right-edge clipping at narrow widths.
+//! Spans the full center stage width so room/DM identity anchors cleanly beside the sidebar
+//! divider and overflow/presence controls anchor flush to the right edge, while the message
+//! stream and composer below remain centered at `CHAT_COL_W` (`800px`).
 
 use gpui_kit::*;
 
@@ -21,19 +22,15 @@ pub(super) fn max_presence_avatars(compact: bool, right_visible: bool) -> usize 
     }
 }
 
-/// Full-bleed hairline room header bar whose inner row aligns flush with either:
-/// - the centered `CHAT_COL_W` (`800px`, `px(S6)`) chat stream & composer (`full_width = false`), or
-/// - the full-width `px(S4)` Kanban board toolbar (`full_width = true`).
+/// Full-width edge-to-edge room header bar (`52px` tall, `px(S4)` horizontal inset) shared by
+/// every DM, `#team-hq`, `#project`, custom channel, mission, solo, and Kanban board view.
 pub(super) fn co_room_header(
-    full_width: bool,
     left: impl IntoElement,
     right: impl IntoElement,
 ) -> Div {
-    let pad_x = if full_width { S4 } else { S6 };
     let inner = div()
         .w_full()
         .min_w_0()
-        .when(!full_width, |d| d.max_w(px(CHAT_COL_W)).mx_auto())
         .flex()
         .items_center()
         .justify_between()
@@ -63,7 +60,7 @@ pub(super) fn co_room_header(
         .flex_none()
         .w_full()
         .h(px(HEADER_H))
-        .px(px(pad_x))
+        .px(px(S4))
         .border_b_1()
         .border_color(line())
         .bg(c(ground()))
@@ -95,7 +92,7 @@ pub(super) fn header_chevron_badge(group: &'static str) -> Div {
 }
 
 /// Interactive left-anchored room or DM identity trigger with `-8px` optical bleed so the
-/// avatar/title text locks cleanly onto the `CHAT_COL_W` left rail while the hover pill blooms around it.
+/// avatar/title text aligns cleanly at the `px(S4)` edge while the hover pill blooms unclipped.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn header_identity_trigger(
     id: &'static str,

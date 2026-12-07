@@ -37,6 +37,7 @@ mod studio;
 mod studio_skills;
 mod tags3d;
 mod tidy;
+mod top_bar;
 mod view;
 mod words;
 mod workspace;

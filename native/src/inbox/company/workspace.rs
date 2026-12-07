@@ -26,8 +26,6 @@ use super::state::{CenterView, ComposerMode, RightPanel};
 use super::words::*;
 use super::*;
 
-const SIDE_W: f32 = 280.0;
-
 struct SquadPreset {
     id: &'static str,
     title: &'static str,
@@ -284,10 +282,11 @@ impl Inbox {
     }
 
     /// Grok Bot (`280px`) Left Sidebar with uniform `px(12)` outer grid + `28px` leading icon alignment:
+    /// - Top Workspace Switcher header (`52px` aligned with room header) + downward team picker
     /// - Search bar (`Ctrl+K`) + `+` Hire button
     /// - Fixed-size compact Pinned Bots row (`w-58px` tiles, never stretched full-width)
     /// - Aligned group channels + Direct Messages (`CEO` + specialists) + Quick Ask
-    /// - Bottom footer: Project switcher + History & Settings
+    /// - Clean bottom footer: History & Settings
     fn co_sidebar(
         &self,
         m: &OfficeModel,
@@ -952,51 +951,44 @@ impl Inbox {
             .border_t_1()
             .border_color(line())
             .flex()
-            .flex_col()
+            .items_center()
+            .justify_between()
             .gap(px(6.0))
-            .child(self.co_project_switcher(m, cx))
             .child(
                 div()
+                    .id("co-sb-sessions")
+                    .cursor_pointer()
+                    .flex_1()
+                    .h(px(30.0))
+                    .px(px(8.0))
+                    .rounded(px(8.0))
+                    .hover(|h| h.bg(white_at(0.07)))
                     .flex()
                     .items_center()
-                    .justify_between()
+                    .justify_center()
                     .gap(px(6.0))
-                    .child(
-                        div()
-                            .id("co-sb-sessions")
-                            .cursor_pointer()
-                            .flex_1()
-                            .h(px(30.0))
-                            .px(px(8.0))
-                            .rounded(px(8.0))
-                            .hover(|h| h.bg(white_at(0.07)))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .gap(px(6.0))
-                            .tooltip(tip("Past sessions (Alt+O)"))
-                            .on_click(cx.listener(|this, _, window, cx| this.open_sessions(window, cx)))
-                            .child(icon("sessions", 14.0, c(ink2())))
-                            .child(text(META, ink2()).child("History")),
-                    )
-                    .child(
-                        div()
-                            .id("co-sb-settings")
-                            .cursor_pointer()
-                            .flex_1()
-                            .h(px(30.0))
-                            .px(px(8.0))
-                            .rounded(px(8.0))
-                            .hover(|h| h.bg(white_at(0.07)))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .gap(px(6.0))
-                            .tooltip(tip("Settings (Ctrl+,)"))
-                            .on_click(cx.listener(|this, _, window, cx| this.open_settings(window, cx)))
-                            .child(icon("settings", 14.0, c(ink2())))
-                            .child(text(META, ink2()).child("Settings")),
-                    ),
+                    .tooltip(tip("Past sessions (Alt+O)"))
+                    .on_click(cx.listener(|this, _, window, cx| this.open_sessions(window, cx)))
+                    .child(icon("sessions", 14.0, c(ink2())))
+                    .child(text(META, ink2()).child("History")),
+            )
+            .child(
+                div()
+                    .id("co-sb-settings")
+                    .cursor_pointer()
+                    .flex_1()
+                    .h(px(30.0))
+                    .px(px(8.0))
+                    .rounded(px(8.0))
+                    .hover(|h| h.bg(white_at(0.07)))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(6.0))
+                    .tooltip(tip("Settings (Ctrl+,)"))
+                    .on_click(cx.listener(|this, _, window, cx| this.open_settings(window, cx)))
+                    .child(icon("settings", 14.0, c(ink2())))
+                    .child(text(META, ink2()).child("Settings")),
             );
 
         div()
@@ -1009,6 +1001,7 @@ impl Inbox {
             .border_color(line())
             .flex()
             .flex_col()
+            .child(self.co_project_switcher(m, cx))
             .child(top_tools)
             .child(col)
             .child(footer)
@@ -1234,7 +1227,7 @@ impl Inbox {
                 this.company.room_menu = !this.company.room_menu;
                 cx.notify();
             })));
-        let header = co_room_header(false, identity, right_controls);
+        let header = co_room_header(identity, right_controls);
 
         let pins_strip = self.co_key_points_strip(HQ_ROOM, hq_room, cx);
         let room_msgs = hq_room.map(|r| r.messages.as_slice()).unwrap_or(&[]);
@@ -1602,7 +1595,7 @@ impl Inbox {
             .gap(px(6.0))
             .child(self.co_presence_strip(m, pres_cap, cx))
             .child(div().flex_none().px(px(9.0)).py(px(4.0)).rounded_full().bg(white_at(0.06)).child(text(META, ink2()).child(format!("{done}/{total} done"))));
-        let header = co_room_header(false, identity, right_controls);
+        let header = co_room_header(identity, right_controls);
 
         let m_msgs = mroom.map(|r| r.messages.as_slice()).unwrap_or(&[]);
         let search_bar = self.co_search_bar(&mroom_id, m_msgs, cx);
@@ -1668,7 +1661,6 @@ impl Inbox {
         }
 
         let header = co_room_header(
-            false,
             div()
                 .min_w_0()
                 .flex()
@@ -1804,7 +1796,7 @@ impl Inbox {
                     cx.notify();
                 })))
             });
-        let header = co_room_header(board_open, identity, right_controls);
+        let header = co_room_header(identity, right_controls);
 
         if board_open {
             return div()
@@ -1991,7 +1983,7 @@ impl Inbox {
             .child(header_more_button("co-solo-debug", false, "Open Debug Console").on_click(cx.listener(move |this, _, window, cx| {
                 this.co_open_console(index, window, cx);
             })));
-        let header = co_room_header(false, solo_left, solo_right);
+        let header = co_room_header(solo_left, solo_right);
 
         let search_bar = self.co_search_bar(&solo_room_key, persisted_msgs, cx);
         let mut items: Vec<Div> = Vec::new();

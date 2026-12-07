@@ -200,7 +200,8 @@ impl Inbox {
         Some(
             div()
                 .flex_none()
-                .px(px(S6))
+                .w_full()
+                .px(px(S4))
                 .py(px(7.0))
                 .border_b_1()
                 .border_color(line())
@@ -208,8 +209,7 @@ impl Inbox {
                 .child(
                     div()
                         .w_full()
-                        .max_w(px(CHAT_COL_W))
-                        .mx_auto()
+                        .min_w_0()
                         .flex()
                         .items_center()
                         .flex_wrap()

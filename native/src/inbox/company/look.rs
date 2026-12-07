@@ -124,6 +124,10 @@ pub(super) const R_PANEL: f32 = 16.0;
 pub(super) const R_BUBBLE: f32 = 18.0;
 /// Grok Bot centered conversation column width (`760-828px` desktop stage).
 pub(super) const CHAT_COL_W: f32 = 800.0;
+/// Far-left Project Switcher Rail width (`48px`).
+pub(super) const PROJECT_RAIL_W: f32 = 48.0;
+/// Collapsible Left Team Sidebar width (`280px`).
+pub(super) const SIDE_W: f32 = 280.0;
 /// How much of a card's foot may be out of sight before it counts as below.
 pub(super) const CUT: f32 = 16.0;
 /// Grok Bot Info Pane width (`320px`).

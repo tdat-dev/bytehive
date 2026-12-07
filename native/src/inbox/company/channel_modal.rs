@@ -268,7 +268,7 @@ impl Inbox {
                 button("co-ch-manage", if manage_open { "Done" } else { "Manage" }, if manage_open { Btn::Primary } else { Btn::Secondary }, true, false)
                     .on_click(cx.listener(move |this, _, window, cx| this.co_toggle_manage_channel(&ch_m, window, cx)))
             });
-        let header = co_room_header(false, identity, right_controls);
+        let header = co_room_header(identity, right_controls);
 
         let pins_strip = self.co_key_points_strip(&room_id, room, cx);
         let search_bar = self.co_search_bar(&room_id, msgs, cx);

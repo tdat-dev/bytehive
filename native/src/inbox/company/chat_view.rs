@@ -188,7 +188,8 @@ impl Inbox {
         Some(
             div()
                 .flex_none()
-                .px(px(S6))
+                .w_full()
+                .px(px(S4))
                 .py(px(6.0))
                 .border_b_1()
                 .border_color(line())
@@ -196,8 +197,7 @@ impl Inbox {
                 .child(
                     div()
                         .w_full()
-                        .max_w(px(CHAT_COL_W))
-                        .mx_auto()
+                        .min_w_0()
                         .flex()
                         .flex_col()
                         .gap(px(4.0))
@@ -734,7 +734,7 @@ impl Inbox {
                     })),
                 )
             });
-        let header = co_room_header(false, identity, right_controls);
+        let header = co_room_header(identity, right_controls);
 
         let pins_strip = self.co_key_points_strip(&room_id, room, cx);
         let msgs = room.map(|r| r.messages.as_slice()).unwrap_or(&[]);
