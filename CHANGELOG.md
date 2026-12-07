@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.21.2] - 2026-12-07
+
+### Added
+
+- **Local Zero-Daemon Long-Term Memory:** Added global Owner Profile memory (`~/.bytehive/owner-profile.json`, max 30 traits, secret-filtered, deduplicated with `supersedes` support, compact `<=2048`-byte prompt injection at startup), zero-daemon catch-up episodic consolidation running strictly on short-lived `THREAD_PRIORITY_BELOW_NORMAL` threads (`0 MB` idle RAM, disk checkpoints, bounded 200-message chunks, forgetting-curve pruning while keeping raw room `.jsonl` archives untouched), and on-demand MCP tools (`memory_recall` with BM25 * 30-day floored decay * importance ranking and `owner_profile_update`).
+- **Anti-Slop Writing Harness & Zero Em-Dash Policy:** Enforced `WRITING DISCIPLINE (ANTI-AI-SLOP)` across `laws.rs`, seeded Role Packs (`copywriter`, `marketing`, `founder`, `developer`), and MCP descriptions, banning U+2014/U+2013 sentence punctuation and robotic AI templates with regression unit tests.
+
+### Changed
+
+- **Antigravity-Style Chat Model Picker:** Replaced the wide wrapped chip picker with a compact `316px` floating vertical popover anchored above the composer model pill, featuring single-row Engine tabs, a scrollable vertical model list (`30px` rows with checkmarks and right-aligned `Default`/`Fast`/`Thinking`/`Balanced`/`Config` hints), a single-row segmented Effort bar (`Auto | Low | Med | High | XHigh | Max`), a collapsible `+ Custom model ID` footer with subtle `Apply to team` sync, and removal of duplicate header pickers.
+- **Chat Header Alignment & Lucide SVG Iconography:** Aligned chat room and DM headers cleanly with the 800px conversation stream via `chat_header.rs` and upgraded arrow/chevron controls with 5 crisp Lucide SVG icons in `icons.rs`.
+
 ## [0.21.1] - 2026-12-07
 
 ### Added
