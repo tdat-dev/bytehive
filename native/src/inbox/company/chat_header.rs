@@ -42,6 +42,8 @@ pub(super) fn co_room_header(
             div()
                 .flex_1()
                 .min_w_0()
+                .ml(px(-8.0))
+                .pl(px(8.0))
                 .overflow_hidden()
                 .flex()
                 .items_center()
