@@ -161,22 +161,26 @@ fn kanban_review_wakes_qa_without_leaking_to_team_hq_and_prunes_expired_done() {
     t.request(serde_json::json!({"type": "task-transition", "ts": now + 1, "from": dev_id, "taskId": tid, "action": "start"}));
     t.request(serde_json::json!({"type": "task-transition", "ts": now + 2, "from": dev_id, "taskId": tid, "action": "submit_review", "note": "Tests green"}));
 
-    // Must wake floor QA (`qa_id`) and NEVER leak into #team-hq!
+    // Must wake floor QA (`qa_id`) and NEVER leak into #team-hq or any 1-1 DM room!
     assert_eq!(t.host.typed.len(), 1);
     assert_eq!(t.host.typed[0].0, qa_id);
-    assert!(t.e.view().rooms.get(HQ_ROOM).is_none_or(|r| r.messages.is_empty()), "kanban review must never leak into #team-hq");
+    for rid in [HQ_ROOM.to_string(), format!("dm-{qa_id}"), format!("dm-{dev_id}"), format!("dm-{FOUNDER_ID}")] {
+        assert!(t.e.view().rooms.get(&rid).is_none_or(|r| r.messages.is_empty()), "kanban review must never leak into {rid}");
+    }
 
-    // QA rejects -> wakes dev_id to fix
+    // QA rejects -> wakes dev_id to fix without polluting DM rooms
     t.host.typed.clear();
     t.request(serde_json::json!({"type": "task-transition", "ts": now + 3, "from": qa_id, "taskId": tid, "action": "reject", "note": "Add boundary test"}));
     assert_eq!(t.host.typed.len(), 1);
     assert_eq!(t.host.typed[0].0, dev_id);
     assert_eq!(t.e.view().kanban[0].status, super::super::kanban::TaskStatus::Doing);
+    assert!(t.e.view().rooms.get(&format!("dm-{dev_id}")).is_none_or(|r| r.messages.is_empty()));
 
-    // Dev re-submits, QA approves -> Done, then auto-pruned after 25h on tick
+    // Dev re-submits, QA approves -> Done without DM mirroring, then auto-pruned after 25h on tick
     t.request(serde_json::json!({"type": "task-transition", "ts": now + 4, "from": dev_id, "taskId": tid, "action": "submit_review"}));
     t.request(serde_json::json!({"type": "task-transition", "ts": now + 5, "from": qa_id, "taskId": tid, "action": "approve", "note": "Verified"}));
     assert_eq!(t.e.view().kanban[0].status, super::super::kanban::TaskStatus::Done);
+    assert!(t.e.view().rooms.get(&format!("dm-{dev_id}")).is_none_or(|r| r.messages.is_empty()));
 
     t.host.now += 25 * 3_600_000;
     t.e.tick(&mut t.host);

@@ -245,17 +245,7 @@ fn pin_cap_fifo_auto_eviction_hq_vs_other_rooms() {
     assert_eq!(hq.max_active_pins(), 3);
 
     for i in 1..=5u64 {
-        hq.append(
-            i,
-            "founder",
-            "CEO",
-            "founder",
-            "decision",
-            format!("msg {i}"),
-            vec![],
-            None,
-            Some((KeyPointKind::Decision, format!("Constraint #{i}"))),
-        );
+        hq.append(i, "founder", "CEO", "founder", "decision", format!("msg {i}"), vec![], None, Some((KeyPointKind::Decision, format!("Constraint #{i}"))));
     }
     let active_hq: Vec<&str> = hq.active_key_points().iter().map(|k| k.id.as_str()).collect();
     assert_eq!(active_hq, vec!["D3", "D4", "D5"], "#team-hq must keep only the 3 newest active pins");
@@ -269,17 +259,7 @@ fn pin_cap_fifo_auto_eviction_hq_vs_other_rooms() {
     assert_eq!(proj.max_active_pins(), MAX_ACTIVE_PINS_ROOM);
     assert_eq!(proj.max_active_pins(), 5);
     for i in 1..=7u64 {
-        proj.append(
-            i,
-            "p-ana",
-            "Ana",
-            "developer",
-            "decision",
-            format!("rule {i}"),
-            vec![],
-            None,
-            Some((KeyPointKind::Constraint, format!("Room rule #{i}"))),
-        );
+        proj.append(i, "p-ana", "Ana", "developer", "decision", format!("rule {i}"), vec![], None, Some((KeyPointKind::Constraint, format!("Room rule #{i}"))));
     }
     let active_proj: Vec<&str> = proj.active_key_points().iter().map(|k| k.id.as_str()).collect();
     assert_eq!(active_proj, vec!["C3", "C4", "C5", "C6", "C7"]);
@@ -341,16 +321,7 @@ fn load_all_rooms_and_fallback_prune_bloated_pins_and_delta_footer_enforces_disc
     // Seed bloated HQ room (6 active pins) directly on disk, bypassing add_key_point.
     let mut bloated = ChatRoom::new(HQ_ROOM, "#team-hq", None);
     for i in 1..=6u64 {
-        bloated.key_points.push(KeyPoint {
-            id: format!("D{i}"),
-            kind: KeyPointKind::Decision,
-            text: format!("Bloated decision #{i}"),
-            author: "CEO".into(),
-            refs: vec![],
-            seq: i,
-            resolved: false,
-            resolved_by: None,
-        });
+        bloated.key_points.push(KeyPoint { id: format!("D{i}"), kind: KeyPointKind::Decision, text: format!("Bloated decision #{i}"), author: "CEO".into(), refs: vec![], seq: i, resolved: false, resolved_by: None });
     }
     bloated.append(7, "owner", "You", "owner", "owner", "Clean up pins", vec![], None, None);
     save_room(&root, &bloated, None).unwrap();
@@ -368,16 +339,7 @@ fn load_all_rooms_and_fallback_prune_bloated_pins_and_delta_footer_enforces_disc
     // Seed bloated non-HQ room (7 active pins) in project mirror and load via load_rooms_with_fallback.
     let mut bloated_proj = ChatRoom::new("proj-app", "#app", Some("app".into()));
     for i in 1..=7u64 {
-        bloated_proj.key_points.push(KeyPoint {
-            id: format!("C{i}"),
-            kind: KeyPointKind::Constraint,
-            text: format!("Spec #{i}"),
-            author: "Nam".into(),
-            refs: vec![],
-            seq: i,
-            resolved: false,
-            resolved_by: None,
-        });
+        bloated_proj.key_points.push(KeyPoint { id: format!("C{i}"), kind: KeyPointKind::Constraint, text: format!("Spec #{i}"), author: "Nam".into(), refs: vec![], seq: i, resolved: false, resolved_by: None });
     }
     bloated_proj.append(8, "owner", "You", "owner", "owner", "Status?", vec![], None, None);
     save_room(&project_dir.join(".bytehive"), &bloated_proj, None).unwrap();
@@ -396,4 +358,28 @@ fn load_all_rooms_and_fallback_prune_bloated_pins_and_delta_footer_enforces_disc
     // Verify harness laws contain strict PIN DISCIPLINE rules.
     assert!(crate::company::laws::COMPANY_COMMON.contains("PIN DISCIPLINE"));
     assert!(crate::company::laws::COMPANY_COMMON.contains("resolvePins"));
+}
+
+#[test]
+fn dm_hides_legacy_kanban_entries_and_emits_conversational_dm_delta_hint() {
+    let mut dm = ChatRoom::new("dm-p-ana", "@Ana", Some("app".into()));
+    assert!(dm.is_dm() && is_dm_room("dm-p-ana") && !is_dm_room("proj-app"));
+    dm.append(1, "p-qa", "An", "kanban", "handoff", "[Kanban Review Needed · T-0001] check", vec![], None, None);
+    dm.append(2, "p-qa", "An", "kanban", "verdict", "[Kanban Approved · T-0001] ok", vec![], None, None);
+    assert!(dm.visible_messages().is_empty(), "legacy kanban logs must stay hidden in 1-1 DMs");
+    assert!(dm.take_delta_for("p-ana", Some("app")).is_none(), "hidden kanban logs must not generate DM deltas");
+
+    dm.append(3, "owner", "You", "owner", "owner", "Chao Ana, tinh hinh toi dau roi?", vec![], None, None);
+    let vis = dm.visible_messages();
+    assert_eq!(vis.len(), 1);
+    assert_eq!(vis[0].seq, 3);
+    assert!(is_dm_visible("dm-p-ana", &vis[0]));
+    assert!(!is_dm_visible("dm-p-ana", &dm.messages[0]));
+    assert!(is_dm_visible("proj-app", &dm.messages[0]));
+
+    let delta = dm.take_delta_for("p-ana", Some("app")).expect("owner DM message must produce delta");
+    assert!(delta.contains("Chao Ana, tinh hinh toi dau roi?"));
+    assert!(!delta.contains("Kanban Review Needed") && !delta.contains("Kanban Approved"));
+    assert!(delta.contains("Private 1-1 DM: reply naturally in the owner's language via room_post(room=\"dm-p-ana\", text=..., notify=[])"));
+    assert!(!delta.contains('\u{2014}') && !delta.contains('\u{2013}'));
 }

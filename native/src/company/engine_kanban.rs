@@ -1,7 +1,6 @@
 //! Engine integration for per-agent Kanban boards: Owner CRUD, MCP request handling,
 //! automatic reviewer/assignee wake routing (never leaking into #team-hq), and TTL pruning.
 
-use super::super::chat::dm_room_id;
 use super::super::host::Host;
 use super::super::kanban::{AgentTask, CreateTaskInput, TaskAction, TransitionOutcome};
 use super::super::org::person_by_id;
@@ -81,7 +80,7 @@ impl Engine {
         let now = host.now_ms().max(0) as u64;
         let outcome = self.kanban.transition(&company, task_id, "owner", action, note, None, now)?;
         self.kanban.save(&self.root).map_err(|e| format!("kanban.json could not be saved: {e}"))?;
-        let task = self.route_kanban_outcome(host, &company, "owner", "You", now, outcome);
+        let task = self.route_kanban_outcome(host, &company, "owner", "You", outcome);
         self.changed();
         Ok(task)
     }
@@ -157,7 +156,7 @@ impl Engine {
                 if let Err(e) = self.kanban.save(&self.root) {
                     host.log(&format!("kanban.json could not be saved: {e}"));
                 }
-                self.route_kanban_outcome(host, &company, &sender.id, display, now, outcome);
+                self.route_kanban_outcome(host, &company, &sender.id, display, outcome);
                 self.changed();
             }
             Err(why) => {
@@ -166,19 +165,19 @@ impl Engine {
         }
     }
 
-    /// Mirrors review transitions into the target's DM room (never `#team-hq`) and wakes the reviewer/assignee.
+    /// Wakes reviewers and assignees in the background for review transitions without mirroring
+    /// Kanban lifecycle logs into DM rooms or `#team-hq` (status stays on each person's Board tab).
     fn route_kanban_outcome(
         &mut self,
         host: &mut dyn Host,
         company: &Company,
         actor_id: &str,
         actor_name: &str,
-        ts: u64,
         outcome: TransitionOutcome,
     ) -> AgentTask {
         let mut effects: Vec<Effect> = Vec::new();
         let task = match outcome {
-            TransitionOutcome::Started { task } => task,
+            TransitionOutcome::Started { task } | TransitionOutcome::Approved { task } => task,
             TransitionOutcome::SubmittedForReview { task, reviewer_id } => {
                 if let Some(rev_id) = reviewer_id
                     && rev_id != actor_id
@@ -195,27 +194,17 @@ impl Engine {
                         "[Kanban Review Needed · {}] {} submitted \"{}\" (deliverable: {}, scope: {}).{} Inspect and call task_transition(taskId=\"{}\", action=\"approve\"|\"reject\").",
                         task.id, assignee_name, task.title, task.deliverable, task.scope, note_part, task.id
                     );
-                    let dm = dm_room_id(&rev_id);
-                    self.mirror_to_room(&dm, task.floor.as_deref(), ts, actor_id, actor_name, "kanban", "handoff", &msg, Some(task.deliverable.clone()), None);
                     effects.push(Effect::Deliver { person_id: rev_id, text: msg });
                 }
                 task
             }
-            TransitionOutcome::Approved { task } => {
-                let dm = dm_room_id(&task.assignee_id);
-                let msg = format!("[Kanban Approved · {}] \"{}\" approved by {}.", task.id, task.title, actor_name);
-                self.mirror_to_room(&dm, task.floor.as_deref(), ts, actor_id, actor_name, "kanban", "verdict", &msg, None, None);
-                task
-            }
             TransitionOutcome::Rejected { task, assignee_id } => {
-                let reason = task.review_note.as_deref().unwrap_or("Changes requested.");
-                let msg = format!(
-                    "[Kanban Changes Requested · {}] {} returned \"{}\": {} Fix and call task_transition(taskId=\"{}\", action=\"submit_review\").",
-                    task.id, actor_name, task.title, reason, task.id
-                );
-                let dm = dm_room_id(&assignee_id);
-                self.mirror_to_room(&dm, task.floor.as_deref(), ts, actor_id, actor_name, "kanban", "verdict", &msg, None, None);
                 if assignee_id != actor_id {
+                    let reason = task.review_note.as_deref().unwrap_or("Changes requested.");
+                    let msg = format!(
+                        "[Kanban Changes Requested · {}] {} returned \"{}\": {} Fix and call task_transition(taskId=\"{}\", action=\"submit_review\").",
+                        task.id, actor_name, task.title, reason, task.id
+                    );
                     effects.push(Effect::Deliver { person_id: assignee_id, text: msg });
                 }
                 task

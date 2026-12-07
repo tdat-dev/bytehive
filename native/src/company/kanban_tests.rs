@@ -324,3 +324,51 @@ fn ownership_self_reviewer_and_vietnamese_unicode_dedup_are_enforced() {
     assert!(store.transition(&company, &t.id, "p-dev", TaskAction::Approve, None, None, 130).is_err());
     assert!(store.transition(&company, &t.id, "p-dev", TaskAction::Reject, Some("self"), None, 130).is_err());
 }
+
+#[test]
+fn kanban_transitions_wake_via_deliver_without_mirroring_into_dm_rooms() {
+    use crate::company::chat::{HQ_ROOM, dm_room_id};
+    use crate::company::engine::harness::{Fake, SeatView, T, project};
+
+    let proj = tempfile::tempdir().unwrap();
+    let dir = proj.path().to_string_lossy().to_string();
+    let mut fake = Fake::new();
+    fake.projects = vec![project(&dir)];
+    fake.active = Some(dir.clone());
+    let mut t = T::with(fake);
+    t.founder_up(&dir);
+
+    let fid = t.e.view().company.unwrap().floors[0].id.clone();
+    let dev_id = t.e.hire_specialist(&mut t.host, "developer", "agy", Some(&fid)).unwrap();
+    let qa_id = t.e.hire_specialist(&mut t.host, "qa", "agy", Some(&fid)).unwrap();
+    let now = t.host.now;
+    for pid in [&dev_id, &qa_id] {
+        t.host.add_seat(pid, pid, &dir, SeatView { running: true, at_prompt: true, spawned_at: Some(now - 60_000), ..SeatView::default() });
+    }
+    t.host.typed.clear();
+
+    let created = t.e.owner_create_task(&mut t.host, &dev_id, "Clean DM chat feeds", "chat.rs", "company/chat", None).unwrap();
+    t.e.owner_transition_task(&mut t.host, &created.id, TaskAction::Start, None).unwrap();
+    t.e.owner_transition_task(&mut t.host, &created.id, TaskAction::SubmitReview, Some("Ready for QA")).unwrap();
+
+    // Background wake reaches floor QA via Effect::Deliver
+    assert_eq!(t.host.typed.len(), 1);
+    assert_eq!(t.host.typed[0].0, qa_id);
+    assert!(t.host.typed[0].1.contains("[Kanban Review Needed"));
+
+    // QA rejects -> wakes dev_id in background
+    t.host.typed.clear();
+    t.request(serde_json::json!({"type": "task-transition", "ts": now + 10, "from": qa_id, "taskId": created.id, "action": "reject", "note": "Check edge case"}));
+    assert_eq!(t.host.typed.len(), 1);
+    assert_eq!(t.host.typed[0].0, dev_id);
+    assert!(t.host.typed[0].1.contains("[Kanban Changes Requested"));
+
+    // Re-submit & approve -> status updates on Board without writing any DM or HQ room logs
+    t.request(serde_json::json!({"type": "task-transition", "ts": now + 20, "from": dev_id, "taskId": created.id, "action": "submit_review"}));
+    t.request(serde_json::json!({"type": "task-transition", "ts": now + 30, "from": qa_id, "taskId": created.id, "action": "approve", "note": "LGTM"}));
+    let view = t.e.view();
+    assert_eq!(view.kanban[0].status, TaskStatus::Done);
+    for room_id in [dm_room_id(&qa_id), dm_room_id(&dev_id), dm_room_id(FOUNDER_ID), HQ_ROOM.to_string()] {
+        assert!(view.rooms.get(&room_id).is_none_or(|r| r.messages.is_empty()), "kanban logs must not mirror into {room_id}");
+    }
+}

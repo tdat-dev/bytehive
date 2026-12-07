@@ -46,7 +46,7 @@ pub(crate) mod fake;
 mod floor_tests;
 #[cfg(test)]
 #[path = "engine_harness.rs"]
-mod harness;
+pub(in crate::company) mod harness;
 #[cfg(test)]
 #[path = "engine_lock_tests.rs"]
 mod lock_tests;

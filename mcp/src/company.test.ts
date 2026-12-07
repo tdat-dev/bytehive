@@ -534,6 +534,39 @@ describe("CEO Role-Pack Factory (quality gate, team_hire, and role_list)", () =>
     expect(queuedAfterClear[queuedAfterClear.length - 1].mcpServers).toEqual([]);
   });
 
+  it("hides legacy role=kanban entries in 1-1 dm-* rooms across delta, digest, and full modes", () => {
+    const roomsDir = path.join(root, "rooms");
+    fs.mkdirSync(roomsDir, { recursive: true });
+    const seed = (roomId: string) =>
+      fs.writeFileSync(
+        path.join(roomsDir, `${roomId}.json`),
+        JSON.stringify({
+          id: roomId,
+          title: roomId,
+          nextSeq: 4,
+          messages: [
+            { seq: 1, ts: 100, fromId: "qa", fromName: "An", role: "kanban", kind: "handoff", text: "[Kanban Review Needed] check" },
+            { seq: 2, ts: 101, fromId: "owner", fromName: "You", role: "owner", kind: "owner", text: "Chao Linh, xong chua?" },
+            { seq: 3, ts: 102, fromId: "qa", fromName: "An", role: "kanban", kind: "verdict", text: "[Kanban Approved] ok" },
+          ],
+          keyPoints: [],
+          cursors: {},
+        }),
+      );
+    seed("dm-d1");
+    seed("proj-a");
+
+    const dmDelta = readRoomDelta(root, "d1", "dm-d1", "delta") as { cursorNow: number; messages: Array<{ seq: number; role: string }> };
+    expect(dmDelta.cursorNow).toBe(3);
+    expect(dmDelta.messages.map((m) => m.seq)).toEqual([2]);
+
+    const dmFull = readRoomDelta(root, "d1", "dm-d1", "full") as { messages: Array<{ seq: number; role: string }> };
+    expect(dmFull.messages.map((m) => m.seq)).toEqual([2]);
+
+    const projFull = readRoomDelta(root, "d1", "proj-a", "full") as { messages: Array<{ seq: number; role: string }> };
+    expect(projFull.messages.map((m) => m.seq)).toEqual([1, 2, 3]);
+  });
+
   it("keeps company.ts, role_factory.ts, owner_profile.ts, and memory_recall.ts prompts/descriptions free of U+2014 em-dashes", () => {
     for (const rel of ["company.ts", "role_factory.ts", "owner_profile.ts", "memory_recall.ts"]) {
       const src = fs.readFileSync(path.join(import.meta.dirname, rel), "utf8");

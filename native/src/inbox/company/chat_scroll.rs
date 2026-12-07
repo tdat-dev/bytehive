@@ -197,10 +197,10 @@ impl CopyFeedback {
     }
 }
 
-/// Counts unread non-owner, non-system messages in `room` with `seq > seen_seq`.
+/// Counts unread visible non-owner, non-system messages in `room` with `seq > seen_seq`
+/// (excluding legacy `role == "kanban"` logs in 1-1 DMs).
 pub(super) fn owner_unread_count(room: &crate::company::chat::ChatRoom, seen_seq: u64) -> usize {
-    room.messages
-        .iter()
+    room.visible_iter()
         .filter(|m| m.seq > seen_seq && m.from_id != "owner" && m.from_id != "system")
         .count()
 }
@@ -210,8 +210,7 @@ pub(super) fn owner_unread_count(room: &crate::company::chat::ChatRoom, seen_seq
 /// do not falsely light up on cold start while new replies still surface immediately.
 pub(super) fn effective_owner_unread(room: &crate::company::chat::ChatRoom, seen_seq: Option<u64>) -> usize {
     let baseline = seen_seq.unwrap_or_else(|| {
-        room.messages
-            .iter()
+        room.visible_iter()
             .rev()
             .find(|m| m.from_id == "owner")
             .map(|m| m.seq)
@@ -322,5 +321,24 @@ mod tests {
         assert_eq!(unread_badge_label(0), None);
         assert_eq!(unread_badge_label(3), Some("3".into()));
         assert_eq!(unread_badge_label(120), Some("99+".into()));
+    }
+
+    #[test]
+    fn dm_unread_count_ignores_legacy_kanban_entries() {
+        let mut dm = ChatRoom::new("dm-p-nam", "@Nam", Some("bytehive".into()));
+        dm.append(1, "p-qa", "An", "kanban", "handoff", "[Kanban Review Needed · T-0012] check", vec![], None, None);
+        dm.append(2, "p-qa", "An", "kanban", "verdict", "[Kanban Approved · T-0012] ok", vec![], None, None);
+        assert_eq!(owner_unread_count(&dm, 0), 0);
+        assert_eq!(super::effective_owner_unread(&dm, None), 0);
+
+        dm.append(3, "owner", "You", "owner", "owner", "Hi Nam", vec![], None, None);
+        dm.append(4, "p-qa", "An", "kanban", "verdict", "[Kanban Changes Requested · T-0013]", vec![], None, None);
+        assert_eq!(owner_unread_count(&dm, 0), 0);
+        assert_eq!(super::effective_owner_unread(&dm, None), 0);
+
+        dm.append(5, "p-nam", "Nam", "developer", "specialist", "Chao sep, minh xong roi", vec![], None, None);
+        assert_eq!(owner_unread_count(&dm, 0), 1);
+        assert_eq!(super::effective_owner_unread(&dm, None), 1);
+        assert_eq!(super::effective_owner_unread(&dm, Some(5)), 0);
     }
 }

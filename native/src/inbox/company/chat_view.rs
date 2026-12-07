@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 
 use chrono::{Local, TimeZone};
 
-use crate::company::chat::{ChatMessage, ChatRoom, KeyPoint, KeyPointKind, mission_room_id, normalize_pin_text, project_room_id};
+use crate::company::chat::{ChatMessage, ChatRoom, KeyPoint, KeyPointKind, is_dm_room, is_dm_visible, mission_room_id, normalize_pin_text, project_room_id};
 use crate::company::mission::MissionState;
 use crate::company::types::FOUNDER_ID;
 
@@ -277,6 +277,13 @@ impl Inbox {
 
     /// Appends persisted chat timeline rows into `items` and records `(seq -> child_idx)` for jump-to-message scroll.
     pub(super) fn co_push_timeline(&self, room_id: &str, msgs: &[ChatMessage], m: &OfficeModel, items: &mut Vec<Div>, cx: &mut Context<Self>) {
+        let filtered: Vec<ChatMessage>;
+        let msgs = if is_dm_room(room_id) && msgs.iter().any(|msg| !is_dm_visible(room_id, msg)) {
+            filtered = msgs.iter().filter(|msg| is_dm_visible(room_id, msg)).cloned().collect();
+            filtered.as_slice()
+        } else {
+            msgs
+        };
         let days: Vec<Option<String>> = msgs.iter().map(|msg| format_msg_day(msg.ts)).collect();
         let last_owner_seq = msgs.iter().rev().find(|msg| msg.from_id == "owner").map(|msg| msg.seq);
         let last_ceo_seq = msgs.iter().rev().find(|msg| msg.from_id == FOUNDER_ID || msg.kind == "ceo").map(|msg| msg.seq);
@@ -337,7 +344,7 @@ impl Inbox {
         let is_owner = msg.from_id == "owner";
         let is_system = msg.from_id == "system";
         let is_ceo = msg.from_id == FOUNDER_ID || msg.kind == "ceo";
-        let is_dm = room_id.starts_with("dm-");
+        let is_dm = is_dm_room(room_id);
         let dm_partner = room_id.strip_prefix("dm-").and_then(|pid| m.person(pid));
         let person = m.person(&msg.from_id);
         let shirt = person.map(|p| p.shirt.as_str()).unwrap_or(if is_ceo { "#1c1c1c" } else { "#1680f3" });

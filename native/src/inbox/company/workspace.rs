@@ -861,7 +861,7 @@ impl Inbox {
                             .cursor_pointer()
                             .when(selected, |s| s.bg(row_active_bg).shadow(vec![ring(line())]))
                             .when(!selected, |s| s.hover(|h| h.bg(white_at(0.05))))
-                            .tooltip(tip(format!("Open private DM with {} to assign tasks", p.name)))
+                            .tooltip(tip(format!("Open private 1-1 DM with {}", p.name)))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.company.solo_mode = false;
                                 this.company.composer_mode = ComposerMode::Chat;
@@ -1135,7 +1135,7 @@ impl Inbox {
             }
             CenterView::Agent(pid) => {
                 if let Some(p) = m.person(pid) {
-                    self.co_dm_room(p, m, missions, roles, rooms, kanban, cx)
+                    self.co_dm_room(p, m, roles, rooms, kanban, cx)
                 } else {
                     self.co_team_hq(m, missions, rooms, compact, cx)
                 }
@@ -1736,7 +1736,6 @@ impl Inbox {
         &self,
         p: &OfficePerson,
         m: &OfficeModel,
-        missions: &BTreeMap<String, MissionState>,
         roles: &[RoleDef],
         rooms: &BTreeMap<String, ChatRoom>,
         kanban: &[AgentTask],
@@ -1886,73 +1885,15 @@ impl Inbox {
             );
         }
 
-        // Assigned mission stage card (compact receipt)
-        for ms in missions.values() {
-            for st in ms.stages.iter().filter(|s| s.assignee_id.as_deref() == Some(p.id.as_str())) {
-                let st_tone = stage_tone(st.status);
-                let art = st.output_artifact.clone();
-                let floor_dir = m.floors.iter().find(|f| f.id == st.floor).map(|f| f.dir.clone());
-                let title_c = st.title.clone();
-                let author_c = format!("{} · {}", p.name, p.title);
-                let status_c = st.status.label().to_string();
-                items.push(
-                    card()
-                        .p(px(S2))
-                        .bg(c(raised()))
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .justify_between()
-                                .child(text(ROW, ink()).child(format!("Stage: {}", st.title)))
-                                .child(text(META, st_tone).child(st.status.label())),
-                        )
-                        .child(text(META, ink3()).child(format!("Mission: {}", ms.title)))
-                        .when_some(art, |c_box, path| {
-                            c_box.child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .justify_between()
-                                    .pt(px(4.0))
-                                    .child(text(META, review()).child(path.clone()))
-                                    .child(button("co-dm-art-ins", "Inspect", Btn::Secondary, true, false).on_click(cx.listener(move |this, _, _, cx| {
-                                        this.company.right_open = true;
-                                        this.company.right_panel = RightPanel::Artifact {
-                                            title: title_c.clone(),
-                                            author: author_c.clone(),
-                                            path: path.clone(),
-                                            floor_dir: floor_dir.clone(),
-                                            verdict: Some(status_c.clone()),
-                                        };
-                                        cx.notify();
-                                    }))),
-                            )
-                        }),
-                );
-            }
-        }
-
-        // Direct messages (persisted DM room + mission posts + Grok typing pill)
+        // Clean 1-1 Direct Messages only (hiding legacy Kanban logs; Mission items stay in #mission channels)
         let dm_rid = dm_room_id(&p.id);
         let dm_room = rooms.get(&dm_rid);
-        let dm_msgs = dm_room.map(|r| r.messages.as_slice()).unwrap_or(&[]);
+        let dm_msgs = dm_room.map(|r| r.visible_messages()).unwrap_or_default();
         let pins_strip = self.co_key_points_strip(&dm_rid, dm_room, cx);
-        let search_bar = self.co_search_bar(&dm_rid, dm_msgs, cx);
-        let mut any_msg = false;
+        let search_bar = self.co_search_bar(&dm_rid, &dm_msgs, cx);
         if !dm_msgs.is_empty() {
-            any_msg = true;
-            self.co_push_timeline(&dm_rid, dm_msgs, m, &mut items, cx);
-        }
-        for ms in missions.values() {
-            for (i, e) in ms.feed.iter().enumerate() {
-                if e.from_id == p.id || e.from_name.eq_ignore_ascii_case(&p.name) {
-                    any_msg = true;
-                    items.push(self.co_feed_entry(ms, m, i, e, cx));
-                }
-            }
-        }
-        if !any_msg {
+            self.co_push_timeline(&dm_rid, &dm_msgs, m, &mut items, cx);
+        } else {
             items.push(
                 div()
                     .w_full()
@@ -1966,7 +1907,7 @@ impl Inbox {
                     .child(text(BODY, ink3()).child(if is_ceo {
                         "Private 1-1 DM with your CEO · separate from #team-hq".to_string()
                     } else {
-                        format!("{} · Private DM for direct task assignment", p.title)
+                        format!("{} · Private 1-1 DM", p.title)
                     })),
             );
         }

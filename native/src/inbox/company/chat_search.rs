@@ -148,7 +148,7 @@ impl Inbox {
         let matches: Vec<u64> = self
             .co_active_engine()
             .and_then(|e| e.view().rooms.get(&room_id).cloned())
-            .map(|r| r.messages.iter().filter(|m| matches_search(m, &query, filter)).map(|m| m.seq).collect())
+            .map(|r| r.visible_iter().filter(|m| matches_search(m, &query, filter)).map(|m| m.seq).collect())
             .unwrap_or_default();
         let Some(next) = self.company.chat_search.step_index(matches.len(), forward) else {
             return;

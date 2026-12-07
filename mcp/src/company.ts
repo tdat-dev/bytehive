@@ -347,9 +347,10 @@ export function readRoomDelta(
     return { room: id, keyPoints: [], messages: [], note: "Room has no messages yet.", availableRooms: available };
   }
   const room = parseOwned<RoomFile>(fs.readFileSync(file, "utf8"));
-  const allMsgs = room.messages ?? [];
+  const rawMsgs = room.messages ?? [];
   const activePins = (room.keyPoints ?? []).filter((k) => !k.resolved);
-  const latestSeq = allMsgs.length ? allMsgs[allMsgs.length - 1].seq : 0;
+  const latestSeq = rawMsgs.length ? rawMsgs[rawMsgs.length - 1].seq : 0;
+  const allMsgs = id.startsWith("dm-") ? rawMsgs.filter((m) => m.role !== "kanban") : rawMsgs;
 
   const cursorMap = readCursorMap(root, personId);
   const engineCursor = room.cursors?.[personId] ?? 0;

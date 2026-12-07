@@ -61,6 +61,17 @@ pub fn dm_room_id(person_id: &str) -> String {
     format!("dm-{person_id}")
 }
 
+/// Returns true when `room_id` is a 1-1 Direct Message (`dm-<person_id>`).
+pub fn is_dm_room(room_id: &str) -> bool {
+    room_id.starts_with("dm-")
+}
+
+/// Returns true when `msg` should be visible in `room_id`.
+/// Legacy Kanban lifecycle logs (`role == "kanban"`) stay hidden from 1-1 DMs so DMs remain clean chats.
+pub fn is_dm_visible(room_id: &str, msg: &ChatMessage) -> bool {
+    !(is_dm_room(room_id) && msg.role == "kanban")
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum KeyPointKind {
@@ -177,6 +188,21 @@ impl ChatRoom {
             auto_turns: 0,
             paused_loop: false,
         }
+    }
+
+    pub fn is_dm(&self) -> bool {
+        is_dm_room(&self.id)
+    }
+
+    /// Iterates messages visible in this room, hiding legacy `role == "kanban"` entries in 1-1 DMs.
+    pub fn visible_iter(&self) -> impl DoubleEndedIterator<Item = &ChatMessage> + '_ {
+        let is_dm = self.is_dm();
+        self.messages.iter().filter(move |m| !(is_dm && m.role == "kanban"))
+    }
+
+    /// Owned slice of visible messages in this room (hiding legacy `role == "kanban"` entries in 1-1 DMs).
+    pub fn visible_messages(&self) -> Vec<ChatMessage> {
+        self.visible_iter().cloned().collect()
     }
 
     pub fn latest_seq(&self) -> u64 {
@@ -365,7 +391,7 @@ impl ChatRoom {
             return None;
         }
         let cursor = self.cursors.get(person_id).copied().unwrap_or(0);
-        let unread: Vec<&ChatMessage> = self.messages.iter().filter(|m| m.seq > cursor).collect();
+        let unread: Vec<&ChatMessage> = self.visible_iter().filter(|m| m.seq > cursor).collect();
         if unread.is_empty() {
             return None;
         }
@@ -407,10 +433,17 @@ impl ChatRoom {
 
         let active_pins = self.active_key_points().len();
         let pin_cap = self.max_active_pins();
-        lines.push(format!(
-            "Reply concisely via room_post(room=\"{}\", text=..., notify=[...]). Pins ({active_pins}/{pin_cap}): only pin critical constraints/blockers (<=160 chars single line); clear finished pins with resolvePin/resolvePins.",
-            self.id
-        ));
+        if self.is_dm() {
+            lines.push(format!(
+                "Private 1-1 DM: reply naturally in the owner's language via room_post(room=\"{}\", text=..., notify=[]). Pins ({active_pins}/{pin_cap}): only pin critical constraints/blockers (<=160 chars single line); clear finished pins with resolvePin/resolvePins.",
+                self.id
+            ));
+        } else {
+            lines.push(format!(
+                "Reply concisely via room_post(room=\"{}\", text=..., notify=[...]). Pins ({active_pins}/{pin_cap}): only pin critical constraints/blockers (<=160 chars single line); clear finished pins with resolvePin/resolvePins.",
+                self.id
+            ));
+        }
 
         self.cursors.insert(person_id.to_string(), latest);
         Some(lines.join("\n"))

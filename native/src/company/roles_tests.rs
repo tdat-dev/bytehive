@@ -282,3 +282,16 @@ fn company_laws_and_shipped_roles_prioritize_bytehive_for_chrome_over_playwright
         assert!(p.contains("ByteHive for Chrome"), "shipped role {id} prompt must instruct ByteHive for Chrome");
     }
 }
+
+#[test]
+fn staff_laws_enforce_natural_room_post_replies_in_owners_language_with_zero_dashes() {
+    use crate::company::laws::STAFF_LAWS;
+
+    assert!(STAFF_LAWS.contains("DM & CHANNEL CONVERSATION"));
+    assert!(STAFF_LAWS.contains("room_post(room, text, notify=[])"));
+    assert!(STAFF_LAWS.contains("never rely on raw terminal output"));
+    assert!(STAFF_LAWS.contains("Match the owner's language"));
+    assert!(STAFF_LAWS.contains("CEO conversational style"));
+    assert!(!STAFF_LAWS.contains('\u{2014}'), "STAFF_LAWS must not contain U+2014 em-dash");
+    assert!(!STAFF_LAWS.contains('\u{2013}'), "STAFF_LAWS must not contain U+2013 en-dash");
+}
