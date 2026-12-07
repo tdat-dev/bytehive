@@ -134,3 +134,22 @@ fn format_engine_badge_is_compact_and_handles_overrides() {
     assert!(badge.starts_with("OpenCode · "));
     assert!(badge.contains('…'));
 }
+
+#[test]
+fn catalog_exposes_hint_metadata_and_compact_effort_labels() {
+    let claude = CliModelCatalog::model_choices("claude");
+    assert_eq!(claude[0].hint.as_deref(), Some("Default"));
+    assert_eq!(claude.iter().find(|m| m.id == "haiku").and_then(|m| m.hint.as_deref()), Some("Fast"));
+    assert_eq!(claude.iter().find(|m| m.id == "opus").and_then(|m| m.hint.as_deref()), Some("Thinking"));
+
+    let dir = tempfile::tempdir().unwrap();
+    let cx = dir.path().join("config.toml");
+    std::fs::write(&cx, "model = \"gpt-6-luna\"\n").unwrap();
+    let cx_models = load_codex_models(&cx);
+    assert_eq!(cx_models[0].hint.as_deref(), Some("Config"));
+
+    let shorts: Vec<&str> = CliModelCatalog::effort_choices("claude").iter().map(|e| e.short_label()).collect();
+    assert_eq!(shorts, vec!["Low", "Med", "High", "XHigh", "Max"]);
+    assert_eq!(CliModelCatalog::short_engine_name("agy"), "Antigravity");
+    assert_eq!(CliModelCatalog::short_engine_name("cursor-agent"), "Cursor");
+}

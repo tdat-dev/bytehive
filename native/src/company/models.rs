@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 pub struct ModelChoice {
     pub id: String,
     pub label: String,
+    pub hint: Option<String>,
 }
 
 /// One selectable reasoning/effort level supported by a CLI engine.
@@ -16,6 +17,16 @@ pub struct ModelChoice {
 pub struct EffortChoice {
     pub id: &'static str,
     pub label: &'static str,
+}
+
+impl EffortChoice {
+    /// Compact label for single-row segmented effort controls.
+    pub fn short_label(self) -> &'static str {
+        match self.id {
+            "medium" => "Med",
+            _ => self.label,
+        }
+    }
 }
 
 const FULL_EFFORTS: &[EffortChoice] = &[
@@ -113,27 +124,67 @@ impl CliModelCatalog {
     }
 
     fn static_models(cli: &str) -> Vec<ModelChoice> {
-        let pairs: &[(&str, &str)] = match Self::canonical_cli(cli).as_str() {
-            "claude" => &[("default", "Default (CLI)"), ("opus", "Claude Opus"), ("sonnet", "Claude Sonnet"), ("haiku", "Claude Haiku"), ("fable", "Claude Fable")],
-            "codex" => &[("default", "Default (CLI)"), ("gpt-5.4", "GPT-5.4"), ("gpt-5.3-codex", "GPT-5.3 Codex"), ("gpt-5.2-codex", "GPT-5.2 Codex"), ("o3", "o3")],
-            "agy" => &[
-                ("default", "Default (CLI)"),
-                ("gemini-4-neon-high", "Gemini 4 Neon"),
-                ("gemini-4-carbon-high", "Gemini 4 Carbon"),
-                ("gemini-4-hydrogen-high", "Gemini 4 Hydrogen"),
-                ("gemini-pro-orchestrator-argon", "Orchestrator Argon"),
-                ("claude-opus-5-5-high", "Claude Opus 5.5"),
-                ("claude-sonnet-5-5-high", "Claude Sonnet 5.5"),
+        let rows: &[(&str, &str, &str)] = match Self::canonical_cli(cli).as_str() {
+            "claude" => &[
+                ("default", "CLI Default", "Default"),
+                ("opus", "Claude Opus", "Thinking"),
+                ("sonnet", "Claude Sonnet", "Balanced"),
+                ("haiku", "Claude Haiku", "Fast"),
+                ("fable", "Claude Fable", "Thinking"),
             ],
-            "opencode" => &[("default", "Default (CLI)"), ("anthropic/claude-sonnet-4-5", "Anthropic · Sonnet 4.5"), ("openai/gpt-5.2", "OpenAI · GPT-5.2"), ("google/gemini-2.5-pro", "Google · Gemini 2.5 Pro")],
-            "cursor" => &[("default", "Default (CLI)"), ("sonnet-4-thinking", "Sonnet 4 Thinking"), ("gpt-5", "GPT-5"), ("opus-4", "Opus 4")],
-            "gemini" => &[("default", "Default (CLI)"), ("gemini-2.5-pro", "Gemini 2.5 Pro"), ("gemini-2.5-flash", "Gemini 2.5 Flash")],
-            "copilot" => &[("default", "Default (CLI)"), ("claude-sonnet-4.5", "Claude Sonnet 4.5"), ("gpt-5", "GPT-5")],
-            "qwen" => &[("default", "Default (CLI)"), ("qwen3-coder-plus", "Qwen3 Coder Plus"), ("qwen3-max", "Qwen3 Max")],
-            "aider" => &[("default", "Default (CLI)"), ("sonnet", "Claude Sonnet"), ("o3", "o3")],
-            _ => &[("default", "Default (CLI)")],
+            "codex" => &[
+                ("default", "CLI Default", "Default"),
+                ("gpt-5.4", "GPT-5.4", "Flagship"),
+                ("gpt-5.3-codex", "GPT-5.3 Codex", "Code"),
+                ("gpt-5.2-codex", "GPT-5.2 Codex", "Fast"),
+                ("o3", "o3", "Thinking"),
+            ],
+            "agy" => &[
+                ("default", "CLI Default", "Default"),
+                ("gemini-4-neon-high", "Gemini 4 Neon", "Thinking"),
+                ("gemini-4-carbon-high", "Gemini 4 Carbon", "Balanced"),
+                ("gemini-4-hydrogen-high", "Gemini 4 Hydrogen", "Fast"),
+                ("gemini-pro-orchestrator-argon", "Orchestrator Argon", "Thinking"),
+                ("claude-opus-5-5-high", "Claude Opus 5.5", "Thinking"),
+                ("claude-sonnet-5-5-high", "Claude Sonnet 5.5", "Balanced"),
+            ],
+            "opencode" => &[
+                ("default", "CLI Default", "Default"),
+                ("anthropic/claude-sonnet-4-5", "Anthropic · Sonnet 4.5", "Balanced"),
+                ("openai/gpt-5.2", "OpenAI · GPT-5.2", "Flagship"),
+                ("google/gemini-2.5-pro", "Google · Gemini 2.5 Pro", "Thinking"),
+            ],
+            "cursor" => &[
+                ("default", "CLI Default", "Default"),
+                ("sonnet-4-thinking", "Sonnet 4 Thinking", "Thinking"),
+                ("gpt-5", "GPT-5", "Flagship"),
+                ("opus-4", "Opus 4", "Thinking"),
+            ],
+            "gemini" => &[
+                ("default", "CLI Default", "Default"),
+                ("gemini-2.5-pro", "Gemini 2.5 Pro", "Thinking"),
+                ("gemini-2.5-flash", "Gemini 2.5 Flash", "Fast"),
+            ],
+            "copilot" => &[
+                ("default", "CLI Default", "Default"),
+                ("claude-sonnet-4.5", "Claude Sonnet 4.5", "Balanced"),
+                ("gpt-5", "GPT-5", "Flagship"),
+            ],
+            "qwen" => &[
+                ("default", "CLI Default", "Default"),
+                ("qwen3-coder-plus", "Qwen3 Coder Plus", "Code"),
+                ("qwen3-max", "Qwen3 Max", "Thinking"),
+            ],
+            "aider" => &[
+                ("default", "CLI Default", "Default"),
+                ("sonnet", "Claude Sonnet", "Balanced"),
+                ("o3", "o3", "Thinking"),
+            ],
+            _ => &[("default", "CLI Default", "Default")],
         };
-        pairs.iter().map(|(id, label)| ModelChoice { id: (*id).into(), label: (*label).into() }).collect()
+        rows.iter()
+            .map(|(id, label, hint)| ModelChoice { id: (*id).into(), label: (*label).into(), hint: Some((*hint).into()) })
+            .collect()
     }
 
     fn merge_choices(base: &mut Vec<ModelChoice>, extras: Vec<ModelChoice>) {
@@ -202,7 +253,7 @@ impl CliModelCatalog {
     /// Formats a compact header/composer badge like `"Antigravity · Gemini 4 Neon · High"` or `"Codex"`.
     pub fn format_engine_badge(cli: &str, model: Option<&str>, effort: Option<&str>) -> String {
         let (model, effort) = Self::sanitize_for_cli(cli, model, effort);
-        let mut parts = vec![short_engine_name(cli).to_string()];
+        let mut parts = vec![Self::short_engine_name(cli).to_string()];
         if let Some(m) = model {
             parts.push(short_model_label(cli, &m));
         }
@@ -212,21 +263,22 @@ impl CliModelCatalog {
         }
         parts.join(" · ")
     }
-}
 
-fn short_engine_name(cli: &str) -> &str {
-    match CliModelCatalog::canonical_cli(cli).as_str() {
-        "claude" => "Claude",
-        "codex" => "Codex",
-        "agy" => "Antigravity",
-        "opencode" => "OpenCode",
-        "gemini" => "Gemini",
-        "cursor" => "Cursor",
-        "copilot" => "Copilot",
-        "qwen" => "Qwen",
-        "aider" => "Aider",
-        "goose" => "Goose",
-        _ => cli,
+    /// Short display name for compact single-row engine tabs and composer badges.
+    pub fn short_engine_name(cli: &str) -> &str {
+        match Self::canonical_cli(cli).as_str() {
+            "claude" => "Claude",
+            "codex" => "Codex",
+            "agy" => "Antigravity",
+            "opencode" => "OpenCode",
+            "gemini" => "Gemini",
+            "cursor" => "Cursor",
+            "copilot" => "Copilot",
+            "qwen" => "Qwen",
+            "aider" => "Aider",
+            "goose" => "Goose",
+            _ => cli,
+        }
     }
 }
 
@@ -243,24 +295,24 @@ pub fn load_opencode_models(path: &Path) -> Vec<ModelChoice> {
     let Ok(raw) = std::fs::read_to_string(path) else { return Vec::new() };
     let Ok(val) = serde_json::from_str::<serde_json::Value>(raw.trim_start_matches('\u{feff}')) else { return Vec::new() };
     let mut out: Vec<ModelChoice> = Vec::new();
-    let mut push = |id: String, label: String| {
+    let mut push = |id: String, label: String, hint: &str| {
         let id = id.trim().to_string();
         if !id.is_empty() && !out.iter().any(|c| c.id.eq_ignore_ascii_case(&id)) {
-            out.push(ModelChoice { id, label });
+            out.push(ModelChoice { id, label, hint: Some(hint.into()) });
         }
     };
     if let Some(m) = val.get("model").and_then(|v| v.as_str()) {
-        push(m.to_string(), format!("{} (configured)", m.rsplit('/').next().unwrap_or(m)));
+        push(m.to_string(), m.rsplit('/').next().unwrap_or(m).to_string(), "Config");
     }
     if let Some(m) = val.get("small_model").and_then(|v| v.as_str()) {
-        push(m.to_string(), format!("{} (small)", m.rsplit('/').next().unwrap_or(m)));
+        push(m.to_string(), m.rsplit('/').next().unwrap_or(m).to_string(), "Fast");
     }
     if let Some(providers) = val.get("provider").and_then(|v| v.as_object()) {
         for (prov, cfg) in providers {
             let Some(models) = cfg.get("models").and_then(|v| v.as_object()) else { continue };
             for (mid, mcfg) in models {
                 let name = mcfg.get("name").and_then(|v| v.as_str()).unwrap_or(mid);
-                push(format!("{prov}/{mid}"), format!("{prov} · {name}"));
+                push(format!("{prov}/{mid}"), format!("{prov} · {name}"), "Config");
             }
         }
     }
@@ -276,7 +328,7 @@ pub fn load_codex_models(path: &Path) -> Vec<ModelChoice> {
         if let Some(val) = t.strip_prefix("model").and_then(|r| r.trim_start().strip_prefix('=')) {
             let id = val.trim().trim_matches('"').trim_matches('\'').trim();
             if !id.is_empty() {
-                return vec![ModelChoice { id: id.to_string(), label: format!("{id} (config)") }];
+                return vec![ModelChoice { id: id.to_string(), label: id.to_string(), hint: Some("Config".into()) }];
             }
         }
     }

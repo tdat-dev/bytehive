@@ -483,12 +483,12 @@ export function registerCompanyTools(server: McpServer, personId: string, root =
   }));
 
   server.registerTool("room_post", {
-    description: "Post a concise message to a shared team group chat room (`team-hq`, `proj-<floor>`, `ch-<slug>`, `mission-<job>`, or `dm-<person>`). Zero-broadcast by default: pass `notify: []` for silent FYI (0 wake tokens even if prose mentions `@Name`), omit `notify` to wake prose `@mentions`, or pass `notify: [...]` to wake strictly named teammates. PIN DISCIPLINE: hard cap 3 active pins in #team-hq (5 in other rooms), <=160 chars single line; ONLY pin critical active constraints or unresolved blockers — never spam pins for routine updates or handoffs. Pass `resolvePin`/`resolvePins` (with optional empty `text`) to silently clear finished pins.",
+    description: "Post a concise message to a shared team group chat room (`team-hq`, `proj-<floor>`, `ch-<slug>`, `mission-<job>`, or `dm-<person>`). Zero-broadcast by default: pass `notify: []` for silent FYI (0 wake tokens even if prose mentions `@Name`), omit `notify` to wake prose `@mentions`, or pass `notify: [...]` to wake strictly named teammates. PIN DISCIPLINE: hard cap 3 active pins in #team-hq (5 in other rooms), <=160 chars single line; ONLY pin critical active constraints or unresolved blockers; never spam pins for routine updates or handoffs. Pass `resolvePin`/`resolvePins` (with optional empty `text`) to silently clear finished pins.",
     inputSchema: {
       room: z.string().default("team-hq").describe("Room id: team-hq, proj-<floor>, ch-<slug>, mission-<job>, or dm-<person>"),
       text: z.string().optional().default("").describe("Concise message for the room (may be omitted when only resolving pins)"),
       notify: z.array(z.string()).optional().describe("Specific teammate names/roles to wake ([] = silent FYI, omitted = prose @mentions)"),
-      pinKind: z.enum(["decision", "constraint", "artifact", "question"]).optional().describe("RARE — hard cap 3 active pins in #team-hq (5 in other rooms; overflow auto-evicts oldest). Only pin critical constraints/blockers, never routine updates/handoffs."),
+      pinKind: z.enum(["decision", "constraint", "artifact", "question"]).optional().describe("RARE: hard cap 3 active pins in #team-hq (5 in other rooms; overflow auto-evicts oldest). Only pin critical constraints/blockers, never routine updates/handoffs."),
       pinText: z.string().optional().describe("Single-line pin summary (<=160 chars; newlines collapsed and clamped automatically; defaults to text)"),
       resolvePin: z.string().optional().describe("Single pin id to mark resolved (e.g. Q1)"),
       resolvePins: z.array(z.string()).optional().describe("Multiple pin ids to mark resolved in one call (e.g. ['A1', 'Q1'])"),

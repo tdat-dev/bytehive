@@ -96,7 +96,7 @@ impl Inbox {
             "Mode (Chat/Mission/1 AI), Pin, response style & MCP tools",
         )
         .on_click(cx.listener(|this, _, _, cx| {
-            this.company.ai_picker = None;
+            this.co_close_ai_picker();
             if this.company.composer_popup == Some(ComposerPopup::Tools) {
                 this.company.composer_popup = None;
             } else {

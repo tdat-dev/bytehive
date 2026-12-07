@@ -39,7 +39,7 @@ const COMPOSER_STYLE_TAGS: [&str; 5] = [
 ];
 
 impl Inbox {
-    /// Collects the active floating popover(s) above the composer pill.
+    /// Collects the inline composer popup menu (`@mention`, `/slash`, or `Tools`), if open.
     #[inline(never)]
     pub(super) fn co_composer_popups(
         &self,
@@ -47,10 +47,7 @@ impl Inbox {
         ctx: &ComposerCtx<'_>,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let mut out = Vec::with_capacity(2);
-        if ctx.cmp_picker_open {
-            out.push(self.co_composer_ai_popover(ctx, cx));
-        }
+        let mut out = Vec::with_capacity(1);
         let menu = match ctx.active_popup {
             Some(ComposerPopup::Mention) => self.co_composer_mention_popup(m, ctx, cx),
             Some(ComposerPopup::Slash) => self.co_composer_slash_popup(ctx, cx),
@@ -63,24 +60,35 @@ impl Inbox {
         out
     }
 
+    /// Floating ~308px Antigravity-style model popover anchored cleanly above the composer model pill.
     #[inline(never)]
-    fn co_composer_ai_popover(&self, ctx: &ComposerCtx<'_>, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn co_composer_ai_popover(&self, ctx: &ComposerCtx<'_>, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !ctx.cmp_picker_open {
+            return None;
+        }
         let target = if ctx.mode == ComposerMode::Solo {
             super::model_picker::PickerTarget::Solo
         } else if let Some(p) = ctx.active_agent {
-            super::model_picker::PickerTarget::Person { id: p.id.clone(), show_apply_all: false }
+            super::model_picker::PickerTarget::Person { id: p.id.clone(), show_apply_all: p.rank == Rank::Founder }
         } else {
             super::model_picker::PickerTarget::Person { id: FOUNDER_ID.into(), show_apply_all: true }
         };
-        self.co_ai_popover(
-            "co-cmp-pop",
-            &ctx.active_cli,
-            ctx.active_model.as_deref(),
-            ctx.active_effort.as_deref(),
-            target,
-            cx,
+        Some(
+            div()
+                .absolute()
+                .bottom(relative(1.0))
+                .left(px(if ctx.compact { 0.0 } else { 40.0 }))
+                .pb(px(8.0))
+                .child(self.co_ai_popover(
+                    "co-cmp-pop",
+                    &ctx.active_cli,
+                    ctx.active_model.as_deref(),
+                    ctx.active_effort.as_deref(),
+                    target,
+                    cx,
+                ))
+                .into_any_element(),
         )
-        .into_any_element()
     }
 
     #[inline(never)]

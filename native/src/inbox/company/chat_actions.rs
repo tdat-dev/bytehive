@@ -75,8 +75,8 @@ impl Inbox {
             && (self.company.kanban_ui.creating_for.is_some() || self.company.kanban_ui.reject_task_id.is_some());
         if self.company.channel_modal.create_open || kanban_form_active || self.company.ai_picker.is_some() {
             if k.key == "escape" && !m.control && !m.alt && !m.platform && !m.shift {
-                if self.company.ai_picker.take().is_some() {
-                    // closed AI engine/model popover
+                if self.company.ai_picker.is_some() {
+                    self.co_close_ai_picker();
                 } else if self.company.channel_modal.create_open {
                     self.company.channel_modal.create_open = false;
                 } else if self.company.kanban_ui.reject_task_id.take().is_none() {

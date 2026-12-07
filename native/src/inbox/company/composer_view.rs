@@ -47,6 +47,7 @@ impl Inbox {
         let ask = self.company.ask.as_ref()?;
         let ctx = self.co_composer_ctx(m, channels, compact, ask, cx);
         let popups = self.co_composer_popups(m, &ctx, cx);
+        let ai_popover = self.co_composer_ai_popover(&ctx, cx);
 
         let mut pill_top = Vec::with_capacity(3);
         if let Some(el) = self.co_composer_reply_banner(cx) {
@@ -61,7 +62,7 @@ impl Inbox {
 
         let toolbar = self.co_composer_toolbar(m, &ctx, cx);
         let error = self.co_composer_error();
-        Some(self.co_composer_shell(ask, popups, pill_top, toolbar, error, cx))
+        Some(self.co_composer_shell(ask, popups, ai_popover, pill_top, toolbar, error, cx))
     }
 
     #[inline(never)]
@@ -139,6 +140,7 @@ impl Inbox {
         &self,
         ask: &Entity<TextareaState>,
         popups: Vec<AnyElement>,
+        ai_popover: Option<AnyElement>,
         pill_top: Vec<AnyElement>,
         toolbar: AnyElement,
         error: Option<AnyElement>,
@@ -163,6 +165,12 @@ impl Inbox {
             .child(toolbar)
             .into_any_element();
 
+        let pill_anchor = div()
+            .relative()
+            .w_full()
+            .child(pill)
+            .children(ai_popover);
+
         div()
             .flex_none()
             .w_full()
@@ -178,7 +186,7 @@ impl Inbox {
                     .flex_col()
                     .gap(px(6.0))
                     .children(popups)
-                    .child(pill)
+                    .child(pill_anchor)
                     .children(error),
             )
             .into_any_element()

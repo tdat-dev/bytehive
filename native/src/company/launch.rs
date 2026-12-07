@@ -411,7 +411,7 @@ fn write_prompt(root: &Path, p: &Person, role: &RoleDef, c: &Company) -> io::Res
             for (slug, file, text) in &skills {
                 let norm = file.to_string_lossy().replace('\\', "/");
                 let first = text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("Role skill guidance");
-                prompt.push_str(&format!("- **{slug}**: `{norm}` — {first}\n"));
+                prompt.push_str(&format!("- **{slug}**: `{norm}` ({first})\n"));
             }
         }
     }

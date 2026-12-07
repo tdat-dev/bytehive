@@ -688,10 +688,6 @@ impl Inbox {
         let room_id = project_room_id(floor_id);
         let room = rooms.get(&room_id);
         let pin_count = room.map(|r| r.active_key_points().len()).unwrap_or(0);
-        let ceo_cli = m.founder.as_ref().map(|f| f.cli.clone()).unwrap_or_else(|| self.co_preferred_cli());
-        let ceo_model = m.founder.as_ref().and_then(|f| f.model.as_deref());
-        let ceo_effort = m.founder.as_ref().and_then(|f| f.effort.as_deref());
-        let header_picker = self.company.ai_picker.as_deref() == Some("hdr-proj");
         let member_count = m.everyone().count();
         let member_label = if member_count == 1 { "1 member".to_string() } else { format!("{member_count} members") };
 
@@ -757,8 +753,7 @@ impl Inbox {
                                 cx.notify();
                             })),
                         )
-                    })
-                    .child(self.co_ai_pill("co-hdr-proj-ai", "hdr-proj", &ceo_cli, ceo_model, ceo_effort, cx)),
+                    }),
             );
 
         let pins_strip = self.co_key_points_strip(&room_id, room, cx);
@@ -766,16 +761,6 @@ impl Inbox {
         let search_bar = self.co_search_bar(&room_id, msgs, cx);
 
         let mut items: Vec<Div> = Vec::new();
-        if header_picker {
-            items.push(self.co_ai_popover(
-                "co-hdr-proj-pop",
-                &ceo_cli,
-                ceo_model,
-                ceo_effort,
-                super::model_picker::PickerTarget::Person { id: FOUNDER_ID.into(), show_apply_all: true },
-                cx,
-            ));
-        }
         if msgs.is_empty() {
             items.push(
                 div()

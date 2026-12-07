@@ -209,3 +209,40 @@ fn load_reads_a_role_json_that_leaves_out_its_denied_tools_and_skills() {
     assert_eq!(plain.id, "plain");
     assert!(plain.deny_tools.is_empty() && plain.skills.is_empty());
 }
+
+#[test]
+fn laws_and_seeded_prompts_contain_zero_em_dashes_and_enforce_anti_slop() {
+    use crate::company::laws::{COMPANY_COMMON, FOUNDER_LAWS, LEAD_LAWS, STAFF_LAWS};
+
+    for (name, text) in [
+        ("COMPANY_COMMON", COMPANY_COMMON),
+        ("FOUNDER_LAWS", FOUNDER_LAWS),
+        ("LEAD_LAWS", LEAD_LAWS),
+        ("STAFF_LAWS", STAFF_LAWS),
+    ] {
+        assert!(!text.contains('\u{2014}'), "{name} must not contain U+2014 em-dash");
+        assert!(!text.contains('\u{2013}'), "{name} must not contain U+2013 en-dash");
+        assert!(text.contains("WRITING DISCIPLINE (ANTI-AI-SLOP)"), "{name} must include writing discipline rule");
+        assert!(text.contains("burstiness"), "{name} must mention burstiness");
+    }
+
+    for role in default_roles() {
+        assert!(!role.prompt.contains('\u{2014}'), "role {} prompt contains U+2014", role.id);
+        assert!(!role.prompt.contains('\u{2013}'), "role {} prompt contains U+2013", role.id);
+        if let Some(mem) = &role.memory {
+            assert!(!mem.contains('\u{2014}'), "role {} memory contains U+2014", role.id);
+        }
+        if let Some(tpl) = &role.handoff_template {
+            assert!(!tpl.contains('\u{2014}'), "role {} handoff_template contains U+2014", role.id);
+        }
+        for sk in skill_files(&role) {
+            assert!(!sk.text.contains('\u{2014}'), "role {} skill {} contains U+2014", role.id, sk.name);
+        }
+    }
+
+    for id in ["copywriter", "marketing", "founder"] {
+        let p = shipped(id).prompt.to_lowercase();
+        assert!(p.contains("em-dash"), "seeded communication role {id} should reinforce em-dash ban");
+        assert!(p.contains("anti-ai-slop") || p.contains("contrast cliches"), "seeded communication role {id} should include anti-slop guidance");
+    }
+}

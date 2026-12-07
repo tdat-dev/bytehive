@@ -207,7 +207,7 @@ pub(in crate::inbox) struct CompanyUi {
     pub owner_log: Vec<OwnerNote>,
     /// Opt-in debug console drawer inside an Agent or Solo room (always off by default).
     pub inspect_console: bool,
-    /// Active AI engine popover target ("hdr-ceo", "hdr-proj", "hdr-agent", "composer", "hire").
+    /// Active AI engine popover target ("composer" or "hire").
     pub ai_picker: Option<String>,
     /// State for the modular per-CLI Model & Effort picker popover.
     pub model_picker: super::model_picker::ModelPickerUi,
@@ -394,7 +394,13 @@ impl Inbox {
             || co.chat_menu.take().is_some()
             || co.composer_popup.take().is_some()
             || std::mem::take(&mut co.chat_search.open)
-            || co.ai_picker.take().is_some()
+            || {
+                let had = co.ai_picker.take().is_some();
+                if had {
+                    co.model_picker.custom_open = false;
+                }
+                had
+            }
             || std::mem::take(&mut co.room_menu)
             || std::mem::take(&mut co.project_menu)
             || co.reply_to.take().is_some();

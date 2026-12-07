@@ -4,6 +4,7 @@
 use gpui_kit::component::input::{Input, InputState, Textarea, TextareaState};
 use gpui_kit::*;
 
+use crate::company::models::CliModelCatalog;
 use crate::company::role_factory::{MIN_PROMPT_CHARS, RolePackValidator, RoleSkillDraft};
 use crate::company::types::RoleDef;
 
@@ -259,7 +260,7 @@ impl Inbox {
                             .flex()
                             .items_center()
                             .justify_between()
-                            .child(text(META, ink3()).child(format!("Role Skills ({}) — SKILL.md", st.skills.len())))
+                            .child(text(META, ink3()).child(format!("Role Skills ({}) · SKILL.md", st.skills.len())))
                             .child(
                                 button("co-st-add-skill-btn", if adding { "Cancel" } else { "+ Add Skill" }, Btn::Secondary, true, false)
                                     .on_click(cx.listener(|this, _, _, cx| {
@@ -288,4 +289,58 @@ impl Inbox {
                     .children(active_editor),
             )
     }
+
+    /// Reusable Model + Custom Model + Effort selector rows for Team Studio Role Pack editing.
+    pub(super) fn co_studio_model_effort_rows(
+        &self,
+        cli_now: &str,
+        model_now: Option<&str>,
+        effort_now: Option<&str>,
+        custom_input: &Entity<InputState>,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let (eff_model, eff_effort) = CliModelCatalog::sanitize_for_cli(cli_now, model_now, effort_now);
+        let model_chips = div().flex().flex_wrap().gap(px(5.0)).children(
+            CliModelCatalog::model_choices(cli_now).into_iter().enumerate().map(|(idx, choice)| {
+                let is_def = choice.id == "default";
+                let on = if is_def { eff_model.is_none() } else { eff_model.as_deref().is_some_and(|m| m.eq_ignore_ascii_case(&choice.id)) };
+                let (next_m, inp) = ((!is_def).then_some(choice.id), custom_input.clone());
+                studio_choice_chip(format!("co-st-mod-{idx}"), choice.label, on, work()).on_click(cx.listener(move |this, _, window, cx| {
+                    if let Some(st) = &mut this.company.studio { st.model = next_m.clone(); }
+                    inp.update(cx, |i, cx| i.set_value(next_m.clone().unwrap_or_default(), window, cx));
+                    cx.notify();
+                }))
+            }),
+        );
+        let efforts = CliModelCatalog::effort_choices(cli_now);
+        let effort_block = (!efforts.is_empty()).then(|| {
+            let chips = div().flex().flex_wrap().gap(px(5.0))
+                .child(studio_choice_chip("co-st-eff-default".into(), "Default", eff_effort.is_none(), honey()).on_click(cx.listener(|this, _, _, cx| {
+                    if let Some(st) = &mut this.company.studio { st.effort = None; }
+                    cx.notify();
+                })))
+                .children(efforts.iter().map(|choice| {
+                    let on = eff_effort.as_deref().is_some_and(|e| e.eq_ignore_ascii_case(choice.id));
+                    let eid = choice.id.to_string();
+                    studio_choice_chip(format!("co-st-eff-{}", choice.id), choice.label, on, honey()).on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some(st) = &mut this.company.studio { st.effort = Some(eid.clone()); }
+                        cx.notify();
+                    }))
+                }));
+            div().flex().flex_col().gap(px(S1)).child(text(META, ink3()).child("Default Reasoning Effort")).child(chips)
+        });
+        div().flex().flex_col().gap(px(S2))
+            .child(div().flex().flex_col().gap(px(S1)).child(text(META, ink3()).child("Default Model (or custom model ID)"))
+                .child(model_chips).child(field().px(px(S2)).child(Input::new(custom_input).appearance(false).with_size(px(13.0 / 0.875)))))
+            .children(effort_block)
+    }
+}
+
+fn studio_choice_chip(id: String, label: impl Into<SharedString>, active: bool, accent: u32) -> Stateful<Div> {
+    div()
+        .id(SharedString::from(id)).cursor_pointer().flex().items_center().h(px(25.0)).px(px(9.0)).rounded_full().text_size(px(11.5))
+        .font_weight(if active { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
+        .when(active, |d| d.bg(c(accent).opacity(0.22)).text_color(c(ink())).shadow(vec![ring(c(accent).opacity(0.55))]))
+        .when(!active, |d| d.bg(white_at(0.05)).text_color(c(ink2())).hover(|h| h.bg(white_at(0.10)).text_color(c(ink()))))
+        .child(label.into())
 }

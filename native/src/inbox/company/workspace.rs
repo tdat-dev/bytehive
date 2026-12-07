@@ -1155,14 +1155,11 @@ impl Inbox {
     /// # team-hq: Grok-style centered team discussion canvas led by the CEO.
     fn co_team_hq(&self, m: &OfficeModel, missions: &BTreeMap<String, MissionState>, rooms: &BTreeMap<String, ChatRoom>, cx: &mut Context<Self>) -> AnyElement {
         let ceo_cli = m.founder.as_ref().map(|f| f.cli.clone()).unwrap_or_else(|| self.co_preferred_cli());
-        let ceo_model = m.founder.as_ref().and_then(|f| f.model.as_deref());
-        let ceo_effort = m.founder.as_ref().and_then(|f| f.effort.as_deref());
         let active_floor = self.co_active_floor(m);
         let proj_name = active_floor.map(|f| f.name.clone()).unwrap_or_else(|| "your project".into());
         let specialists: Vec<&OfficePerson> = active_floor
             .map(|f| f.people.iter().collect())
             .unwrap_or_else(|| m.floors.iter().flat_map(|f| f.people.iter()).collect());
-        let header_picker = self.company.ai_picker.as_deref() == Some("hdr-ceo");
         let menu_open = self.company.room_menu;
         let ceo_seat = self.co_seat(FOUNDER_ID);
         let hq_room = rooms.get(HQ_ROOM);
@@ -1234,7 +1231,6 @@ impl Inbox {
                             })),
                         )
                     })
-                    .child(self.co_ai_pill("co-hdr-ceo-ai", "hdr-ceo", &ceo_cli, ceo_model, ceo_effort, cx))
                     .child(
                         div()
                             .id("co-hq-more")
@@ -1247,7 +1243,7 @@ impl Inbox {
                             .flex()
                             .items_center()
                             .on_click(cx.listener(|this, _, _, cx| {
-                                this.company.ai_picker = None;
+                                this.co_close_ai_picker();
                                 this.company.room_menu = !this.company.room_menu;
                                 cx.notify();
                             }))
@@ -1261,17 +1257,6 @@ impl Inbox {
 
         // Centered Grok reading column (direct children of scroll feed so jump-to-seq works accurately)
         let mut items: Vec<Div> = Vec::new();
-
-        if header_picker {
-            items.push(self.co_ai_popover(
-                "co-hdr-ceo-pop",
-                &ceo_cli,
-                ceo_model,
-                ceo_effort,
-                PickerTarget::Person { id: FOUNDER_ID.into(), show_apply_all: true },
-                cx,
-            ));
-        }
 
         if menu_open {
             items.push(
@@ -1786,13 +1771,11 @@ impl Inbox {
         let kb_open = kanban.iter().filter(|t| t.assignee_id == p.id && t.status != TaskStatus::Done).count();
         let display_name = if is_ceo { "CEO".to_string() } else { p.name.clone() };
         let pid = p.id.clone();
-        let pid_ai = pid.clone();
         let pid_wake = pid.clone();
         let pid_trace = pid.clone();
         let tone = dot_color(p.state);
         let seat_idx = self.co_seat(&p.id);
         let has_changes = seat_idx.is_some_and(|i| self.fleet.seats[i].changes.count.unwrap_or(0) > 0);
-        let picker_open = self.company.ai_picker.as_deref() == Some("hdr-agent");
         let menu_open = self.company.room_menu;
         let dept = roles
             .iter()
@@ -1906,7 +1889,6 @@ impl Inbox {
                                 ),
                         )
                     })
-                    .when(!board_open, |row| row.child(self.co_ai_pill("co-hdr-ag-ai", "hdr-agent", &p.cli, p.model.as_deref(), p.effort.as_deref(), cx)))
                     .when(has_changes, |row| {
                         let idx = seat_idx.unwrap_or(0);
                         row.child(button("co-dm-diff", "Changes", Btn::Secondary, true, false).on_click(cx.listener(move |this, _, window, cx| {
@@ -1926,7 +1908,7 @@ impl Inbox {
                                 .flex()
                                 .items_center()
                                 .on_click(cx.listener(|this, _, _, cx| {
-                                    this.company.ai_picker = None;
+                                    this.co_close_ai_picker();
                                     this.company.room_menu = !this.company.room_menu;
                                     cx.notify();
                                 }))
@@ -1947,17 +1929,6 @@ impl Inbox {
         }
 
         let mut items: Vec<Div> = Vec::new();
-
-        if picker_open {
-            items.push(self.co_ai_popover(
-                "co-hdr-ag-pop",
-                &p.cli,
-                p.model.as_deref(),
-                p.effort.as_deref(),
-                PickerTarget::Person { id: pid_ai.clone(), show_apply_all: is_ceo },
-                cx,
-            ));
-        }
 
         if menu_open {
             items.push(
