@@ -28,6 +28,7 @@ import { browserMode, registerBrowser } from "./browsergate.js";
 import { claimsCards, companyRoot, floorDir, registerCompanyTools, sendAsMember } from "./company.js";
 import { agentContext } from "./context/agentcontext.js";
 import { memoryDelete, memoryForInstructions, memoryGet, memorySave, memoryUpdate } from "./memory.js";
+import { registerMemoryRecallTools } from "./memory_recall.js";
 import os from "node:os";
 
 type ToolResult = {
@@ -430,6 +431,11 @@ export function createServer(dir: string): McpServer {
   );
 
   if (personId) registerCompanyTools(server, personId);
+  registerMemoryRecallTools(server, {
+    workspaceDir: dir,
+    companyDir: () => companyRoot(),
+    by: agentName ?? personId ?? "agent",
+  });
 
   // The user's real browsers, through the ByteHive hub (see browser.ts). How they
   // are offered depends on the client (browsergate.ts), which is known once it

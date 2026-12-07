@@ -422,6 +422,11 @@ fn write_prompt(root: &Path, p: &Person, role: &RoleDef, c: &Company) -> io::Res
             prompt.push_str(brain);
         }
     }
+    if !cfg!(test)
+        && let Some(profile_path) = super::owner_profile::default_profile_path()
+    {
+        super::owner_profile::append_owner_profile(&mut prompt, &profile_path);
+    }
     write_new(&path, &prompt)?;
     Ok(path)
 }

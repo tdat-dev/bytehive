@@ -84,8 +84,10 @@ describe("bytehive-mcp server", () => {
       "list_rename",
       "memory_delete",
       "memory_get",
+      "memory_recall",
       "memory_save",
       "memory_update",
+      "owner_profile_update",
     ]);
   });
 

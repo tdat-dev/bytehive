@@ -523,8 +523,8 @@ describe("CEO Role-Pack Factory (quality gate, team_hire, and role_list)", () =>
     expect(upMsg).toContain("upgrade");
   });
 
-  it("keeps company.ts and role_factory.ts prompts/descriptions free of U+2014 em-dashes", () => {
-    for (const rel of ["company.ts", "role_factory.ts"]) {
+  it("keeps company.ts, role_factory.ts, owner_profile.ts, and memory_recall.ts prompts/descriptions free of U+2014 em-dashes", () => {
+    for (const rel of ["company.ts", "role_factory.ts", "owner_profile.ts", "memory_recall.ts"]) {
       const src = fs.readFileSync(path.join(import.meta.dirname, rel), "utf8");
       expect(src, `${rel} must not contain U+2014 em-dash`).not.toContain("\u2014");
     }

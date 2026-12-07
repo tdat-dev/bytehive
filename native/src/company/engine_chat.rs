@@ -137,6 +137,7 @@ impl Engine {
             let snapshot = room.clone();
             persist_room_everywhere(&self.root, &company, &snapshot, appended.as_ref());
         }
+        self.consolidation.note_message();
         for e in &effects {
             if let Effect::Deliver { person_id, .. } = e {
                 self.set_active_room(person_id.clone(), room_key, now_i64);
@@ -351,6 +352,7 @@ impl Engine {
             let snapshot = r.clone();
             persist_room_everywhere(&self.root, &company, &snapshot, appended.as_ref());
         }
+        self.consolidation.note_message();
         self.clear_active_room(&sender.id);
         for e in &effects {
             if let Effect::Deliver { person_id, .. } = e {

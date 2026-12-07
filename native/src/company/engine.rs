@@ -154,6 +154,8 @@ pub struct Engine {
     pub(crate) kanban: super::kanban::AgentKanbanStore,
     /// Room where each agent's currently active turn was triggered (`person_id -> (room_id, since_ms)`).
     pub(crate) active_rooms: HashMap<String, (String, i64)>,
+    /// Zero-daemon catch-up episodic memory consolidation scheduler (0 idle threads).
+    pub(crate) consolidation: super::memory_consolidation::ConsolidationScheduler,
     /// Goes up on every change the screen should follow.
     pub changes: u64,
     /// What was handed to someone, typed at once (false) or waiting (true).
@@ -197,6 +199,7 @@ impl Engine {
             channels: super::channels::ChannelBook::default(),
             kanban: super::kanban::AgentKanbanStore::default(),
             active_rooms: HashMap::new(),
+            consolidation: super::memory_consolidation::ConsolidationScheduler::default(),
             changes: 0,
             #[cfg(test)]
             said: Vec::new(),
@@ -226,6 +229,7 @@ impl Engine {
         self.prune_idle_active_rooms(host);
         self.prune_expired_kanban(host);
         let now = host.now_ms();
+        self.consolidation.maybe_spawn(&self.root, now);
         // A clock moved back would hold the watch off for as long as it moved.
         if now < self.last_watch {
             self.last_watch = now;
@@ -306,6 +310,7 @@ impl Engine {
         self.channels.clear();
         self.kanban.clear();
         self.active_rooms.clear();
+        self.consolidation.reset();
         self.requests.reset();
         self.changed();
     }
@@ -368,6 +373,7 @@ impl Engine {
         // A seat restarts on the files it was given: after an update those are old laws.
         let people = self.state.as_ref().map(|s| s.company.people.clone()).unwrap_or_default();
         self.refresh_files(host, &people, false);
+        self.consolidation.arm_startup(host.now_ms());
         self.changed();
     }
 

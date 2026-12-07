@@ -21,6 +21,7 @@ export {
   pinCapReminder,
   readActivePins,
 } from "./room_pins.js";
+export { loadOwnerProfile, recallMemories, updateOwnerProfile } from "./memory_recall.js";
 
 export const companyRoot = (home = os.homedir()) => process.env.BYTEHIVE_COMPANY_ROOT?.trim() || path.join(home, ".bytehive", "company");
 
