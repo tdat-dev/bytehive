@@ -480,3 +480,56 @@ fn active_rooms_strictly_scopes_dm_and_channel_turns_and_clears_on_reply_or_idle
     t.e.tick(&mut t.host);
     assert_eq!(t.e.view().active_rooms.get(&dev_id), None, "idle seat past grace window must clear active_room");
 }
+
+#[test]
+fn team_hire_update_existing_clears_mcp_servers_only_when_explicit_empty_array_passed() {
+    let (_proj, _dir, mut t) = isolated_t();
+    let fid = t.e.view().company.unwrap().floors[0].id.clone();
+    let prompt = super::super::role_factory::tests::strong_prompt();
+
+    // 1. Create a role with playwright + stitch attached.
+    t.request(serde_json::json!({
+        "type": "hire-staff",
+        "ts": 700,
+        "from": FOUNDER_ID,
+        "role": "web-growth",
+        "title": "Web Growth",
+        "department": "Growth",
+        "prompt": prompt,
+        "handoffTemplate": "## Summary\n- Campaign metrics\n## Verification\n- Live Chrome checks",
+        "mcpServers": ["playwright", "stitch"],
+        "cli": "claude",
+        "floor": fid
+    }));
+    let r1 = t.e.view().roles.into_iter().find(|r| r.id == "web-growth").unwrap();
+    assert_eq!(r1.mcp_servers, vec!["playwright", "stitch"]);
+
+    // 2. Omitting mcpServers on updateExisting=true preserves the existing list.
+    t.request(serde_json::json!({
+        "type": "hire-staff",
+        "ts": 701,
+        "from": FOUNDER_ID,
+        "role": "web-growth",
+        "updateExisting": true,
+        "title": "Web Growth Strategist",
+        "floor": fid
+    }));
+    let r2 = t.e.view().roles.into_iter().find(|r| r.id == "web-growth").unwrap();
+    assert_eq!(r2.title, "Web Growth Strategist");
+    assert_eq!(r2.mcp_servers, vec!["playwright", "stitch"]);
+
+    // 3. Explicit mcpServers: [] on updateExisting=true clears the list in memory and on disk.
+    t.request(serde_json::json!({
+        "type": "hire-staff",
+        "ts": 702,
+        "from": FOUNDER_ID,
+        "role": "web-growth",
+        "updateExisting": true,
+        "mcpServers": [],
+        "floor": fid
+    }));
+    let r3 = t.e.view().roles.into_iter().find(|r| r.id == "web-growth").unwrap();
+    assert!(r3.mcp_servers.is_empty(), "explicit [] must clear mcp_servers: {:?}", r3.mcp_servers);
+    let persisted = super::super::roles::load(&t.root()).unwrap().into_iter().find(|r| r.id == "web-growth").unwrap();
+    assert!(persisted.mcp_servers.is_empty(), "persisted role.json must have empty mcp_servers");
+}

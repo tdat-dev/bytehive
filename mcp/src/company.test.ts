@@ -514,13 +514,24 @@ describe("CEO Role-Pack Factory (quality gate, team_hire, and role_list)", () =>
     expect(revops.quality.strong).toBe(true);
     expect(revops.quality.score).toBe(4);
 
-    // updateExisting on existing role queues upgrade message cleanly
+    // updateExisting on existing role queues upgrade message cleanly; omitted mcpServers stays undefined
     const upMsg = hireStaffAsFounder(root, "founder", {
       role: "revops-analyst",
       updateExisting: true,
       skills: [{ name: "cohort-audit", content: "# Cohort Audit\nTrack D1/D7/D30 retention by signup week." }],
     });
     expect(upMsg).toContain("upgrade");
+    const queuedAfterOmit = lines();
+    expect(queuedAfterOmit[queuedAfterOmit.length - 1]).not.toHaveProperty("mcpServers");
+
+    // Explicit mcpServers: [] on updateExisting must be preserved in requests.jsonl so Rust clears old servers
+    hireStaffAsFounder(root, "founder", {
+      role: "revops-analyst",
+      updateExisting: true,
+      mcpServers: [],
+    });
+    const queuedAfterClear = lines();
+    expect(queuedAfterClear[queuedAfterClear.length - 1].mcpServers).toEqual([]);
   });
 
   it("keeps company.ts, role_factory.ts, owner_profile.ts, and memory_recall.ts prompts/descriptions free of U+2014 em-dashes", () => {

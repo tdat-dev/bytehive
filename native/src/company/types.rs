@@ -423,7 +423,7 @@ pub enum CompanyRequest {
         #[serde(default, deserialize_with = "super::role_factory::deserialize_skill_drafts")]
         skills: Vec<super::role_factory::RoleSkillDraft>,
         #[serde(default, alias = "mcpServers")]
-        mcp_servers: Vec<String>,
+        mcp_servers: Option<Vec<String>>,
         #[serde(default, alias = "writablePaths")]
         writable_paths: Vec<String>,
         #[serde(default, alias = "denyTools")]

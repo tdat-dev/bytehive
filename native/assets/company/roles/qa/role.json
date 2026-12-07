@@ -18,8 +18,6 @@
   "skills": [
     "test-report"
   ],
-  "mcpServers": [
-    "playwright"
-  ],
+  "mcpServers": [],
   "handoffTemplate": "## Verdict: PASS | FAIL\n## Checks Run\n- Commands / UI flows executed with observed results\n## Issues Found\n- File, exact steps to reproduce, expected vs actual"
 }

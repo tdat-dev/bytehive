@@ -13,9 +13,7 @@
   "skills": [
     "research-brief"
   ],
-  "mcpServers": [
-    "playwright"
-  ],
+  "mcpServers": [],
   "writablePaths": [
     "docs/**",
     ".bytehive/missions/**"

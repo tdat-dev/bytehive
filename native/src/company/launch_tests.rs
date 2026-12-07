@@ -498,3 +498,24 @@ fn non_claude_clis_receive_role_skills_on_disk_and_in_prompt() {
     assert!(f_none.plugin.is_none());
     assert!(!root.path().join("people/p3/plugin/skills").exists());
 }
+
+#[test]
+fn cli_launch_preserves_hub_env_across_all_five_company_clis() {
+    let root = tempfile::tempdir().unwrap();
+    let ws = tempfile::tempdir().unwrap();
+    let p = person();
+    let r = role();
+    let server = std::path::Path::new("C:/bytehive/mcp.mjs");
+    let f = person_files(root.path(), &p, &r, &company(), server).unwrap();
+
+    for cli in ["claude", "codex", "opencode", "agy", "cursor-agent"] {
+        let (launch_args, launch_env) = cli_launch(cli, ws.path().to_str().unwrap(), root.path(), &p, &r, &f, server, "C:\\Users\\t");
+        assert!(launch_env.iter().any(|(k, v)| k == "BYTEHIVE_AGENT_ID" && v == "p1"), "{cli} missing BYTEHIVE_AGENT_ID");
+        assert!(!launch_env.iter().any(|(k, _)| k == "BYTEHIVE_HUB_FILE"), "{cli} must not shadow parent BYTEHIVE_HUB_FILE");
+        if cli == "codex" {
+            let env_vars = launch_args.iter().find(|a| a.starts_with("mcp_servers.bytehive.env_vars=")).expect("codex env_vars");
+            assert!(env_vars.contains("'BYTEHIVE_HUB_FILE'"), "codex company seat must forward BYTEHIVE_HUB_FILE: {env_vars}");
+            assert!(env_vars.contains("'BYTEHIVE_AGENT_ID'"), "codex company seat must forward BYTEHIVE_AGENT_ID: {env_vars}");
+        }
+    }
+}

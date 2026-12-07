@@ -13,9 +13,7 @@
   "skills": [
     "campaign-brief"
   ],
-  "mcpServers": [
-    "playwright"
-  ],
+  "mcpServers": [],
   "writablePaths": [
     "docs/**",
     "marketing/**",

@@ -147,10 +147,9 @@ impl Engine {
                 } else {
                     Vec::new()
                 };
-                let eff_mcps = if !mcp_servers.is_empty() {
-                    mcp_servers.clone()
-                } else {
-                    existing_role.as_ref().map(|r| r.mcp_servers.clone()).unwrap_or_default()
+                let eff_mcps = match mcp_servers {
+                    Some(list) => list.clone(),
+                    None => existing_role.as_ref().map(|r| r.mcp_servers.clone()).unwrap_or_default(),
                 };
                 let eff_paths = if !writable_paths.is_empty() {
                     writable_paths.clone()

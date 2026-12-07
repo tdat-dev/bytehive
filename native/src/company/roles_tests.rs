@@ -246,3 +246,39 @@ fn laws_and_seeded_prompts_contain_zero_em_dashes_and_enforce_anti_slop() {
         assert!(p.contains("anti-ai-slop") || p.contains("contrast cliches"), "seeded communication role {id} should include anti-slop guidance");
     }
 }
+
+#[test]
+fn company_laws_and_shipped_roles_prioritize_bytehive_for_chrome_over_playwright() {
+    use crate::company::laws::{COMPANY_COMMON, FOUNDER_LAWS, LEAD_LAWS, STAFF_LAWS};
+
+    for (name, text) in [
+        ("COMPANY_COMMON", COMPANY_COMMON),
+        ("FOUNDER_LAWS", FOUNDER_LAWS),
+        ("LEAD_LAWS", LEAD_LAWS),
+        ("STAFF_LAWS", STAFF_LAWS),
+    ] {
+        assert!(text.contains("BROWSER PRIORITY"), "{name} must include BROWSER PRIORITY rule");
+        assert!(text.contains("ByteHive for Chrome"), "{name} must prioritize ByteHive for Chrome");
+        assert!(text.contains("do not default to Playwright"), "{name} must warn against defaulting to Playwright");
+    }
+
+    assert!(
+        FOUNDER_LAWS.contains("rather than attaching `playwright` to `mcpServers`"),
+        "FOUNDER_LAWS Role-Pack Factory playbook must tell CEO not to attach playwright by default"
+    );
+
+    for role in default_roles() {
+        assert!(
+            !role.mcp_servers.iter().any(|s| s.eq_ignore_ascii_case("playwright")),
+            "shipped role {} must not attach playwright by default: {:?}",
+            role.id,
+            role.mcp_servers
+        );
+    }
+
+    assert_eq!(shipped("designer").mcp_servers, vec!["stitch".to_string()]);
+    for id in ["marketing", "researcher", "qa", "designer"] {
+        let p = shipped(id).prompt;
+        assert!(p.contains("ByteHive for Chrome"), "shipped role {id} prompt must instruct ByteHive for Chrome");
+    }
+}

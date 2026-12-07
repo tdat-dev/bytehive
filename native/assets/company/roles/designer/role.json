@@ -14,8 +14,7 @@
     "ui-spec"
   ],
   "mcpServers": [
-    "stitch",
-    "playwright"
+    "stitch"
   ],
   "writablePaths": [
     "design/**",

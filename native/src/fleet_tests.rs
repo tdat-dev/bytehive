@@ -1,5 +1,5 @@
 // Not a glob: gpui_kit::* in fleet.rs brings a `test` macro of its own.
-use super::{Extras, Spec, run_extras, run_extras_with};
+use super::{Extras, Spec, run_extras, run_extras_with, seat_env};
 
 fn spec(cli: &str, role: Option<&str>) -> Spec {
     Spec {
@@ -92,4 +92,26 @@ fn takes_in_a_branch_read_off_the_ui_thread() {
     assert!(f.absorb());
     assert_eq!(f.seats[0].branch.as_deref(), Some("main"));
     assert!(!f.absorb(), "nothing new");
+}
+
+#[test]
+fn seat_env_propagates_live_hub_file_for_plain_and_company_seats() {
+    let hub = r"C:\Users\me\.bytehive\browser-hub.json";
+    let plain = seat_env("Ana", r"D:\p", r"D:\p", Some(hub), vec![]);
+    assert!(plain.contains(&("BYTEHIVE_HUB_FILE".into(), hub.into())));
+    assert!(plain.contains(&("BYTEHIVE_AGENT".into(), "Ana".into())));
+
+    let company = seat_env(
+        "Linh",
+        r"D:\p",
+        r"D:\wt\linh",
+        Some(hub),
+        vec![("BYTEHIVE_AGENT_ID".into(), "p1".into()), ("BYTEHIVE_COMPANY_ROOT".into(), r"D:\co".into())],
+    );
+    assert!(company.contains(&("BYTEHIVE_HUB_FILE".into(), hub.into())));
+    assert!(company.contains(&("BYTEHIVE_AGENT_ID".into(), "p1".into())));
+    assert!(company.contains(&("BYTEHIVE_COMPANY_ROOT".into(), r"D:\co".into())));
+
+    let no_hub = seat_env("Ana", r"D:\p", r"D:\p", Some("   "), vec![]);
+    assert!(!no_hub.iter().any(|(k, _)| k == "BYTEHIVE_HUB_FILE"));
 }

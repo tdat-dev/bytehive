@@ -276,13 +276,14 @@ impl Fleet {
         args.extend(run_args);
         let mut spec = launch::launch_spec(&seat.spec.cli, &args);
         spec.cwd = Some(cwd.clone());
-        // Who it is, for bytehive-mcp's fleet_send and agent_spawn (agentEnv).
-        spec.env = vec![
-            ("BYTEHIVE_AGENT".to_string(), seat.spec.name.clone()),
-            ("BYTEHIVE_WORKSPACE".to_string(), seat.spec.cwd.clone()),
-            ("BYTEHIVE_RUN_DIR".to_string(), cwd.clone()),
-        ];
-        spec.env.extend(run_env);
+        // Who it is, for bytehive-mcp's fleet_send, agent_spawn, and browser hub routing.
+        spec.env = seat_env(
+            &seat.spec.name,
+            &seat.spec.cwd,
+            &cwd,
+            std::env::var("BYTEHIVE_HUB_FILE").ok().as_deref(),
+            run_env,
+        );
         let terminal = Terminal::spawn(spec, cx)?;
         seat.terminal = Some(terminal);
         seat.pid = None;
@@ -431,6 +432,27 @@ impl Fleet {
             handle.focus(window, cx);
         }
     }
+}
+
+/// Process environment variables passed to every launched seat (plain fleet and Company),
+/// keeping `BYTEHIVE_HUB_FILE` aligned with the live browser hub alongside `run_env`.
+fn seat_env(
+    name: &str,
+    workspace: &str,
+    run_dir: &str,
+    hub_file: Option<&str>,
+    run_env: Vec<(String, String)>,
+) -> Vec<(String, String)> {
+    let mut env = vec![
+        ("BYTEHIVE_AGENT".to_string(), name.to_string()),
+        ("BYTEHIVE_WORKSPACE".to_string(), workspace.to_string()),
+        ("BYTEHIVE_RUN_DIR".to_string(), run_dir.to_string()),
+    ];
+    if let Some(hub) = hub_file.map(str::trim).filter(|s| !s.is_empty()) {
+        env.push(("BYTEHIVE_HUB_FILE".to_string(), hub.to_string()));
+    }
+    env.extend(run_env);
+    env
 }
 
 fn seat_needs_capture(program: &str, spec: &Spec) -> bool {
