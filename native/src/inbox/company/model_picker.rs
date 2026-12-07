@@ -249,7 +249,7 @@ impl Inbox {
                 let (t, cli_s, keep_e, next_m) = (target.clone(), active_id.to_string(), eff_effort.map(str::to_string), (!is_def).then_some(choice.id));
                 div()
                     .id(SharedString::from(format!("{id_prefix}-mod-{idx}")))
-                    .cursor_pointer().h(px(30.0)).px(px(7.0)).rounded(px(8.0)).flex().items_center().justify_between().gap(px(8.0))
+                    .cursor_pointer().flex_none().h(px(30.0)).px(px(7.0)).rounded(px(8.0)).flex().items_center().justify_between().gap(px(8.0))
                     .when(on, |d| d.bg(white_at(0.10)))
                     .when(!on, |d| d.hover(|h| h.bg(white_at(0.07))))
                     .on_click(cx.listener(move |this, _, window, cx| {

@@ -60,7 +60,7 @@ impl Inbox {
         out
     }
 
-    /// Floating ~308px Antigravity-style model popover anchored cleanly above the composer model pill.
+    /// Floating 316px Antigravity-style model popover anchored cleanly above the composer model pill.
     #[inline(never)]
     pub(super) fn co_composer_ai_popover(&self, ctx: &ComposerCtx<'_>, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !ctx.cmp_picker_open {
